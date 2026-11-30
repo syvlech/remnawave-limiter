@@ -3,6 +3,7 @@ package geoip
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,8 +92,14 @@ func (d *DBResolver) Lookup(ipStr string) (ASNInfo, bool) {
 	if d == nil {
 		return ASNInfo{}, false
 	}
+	ipStr = strings.TrimSpace(ipStr)
+	// The panel can return IPv6 in bracketed host notation without a port.
+	bracketed := strings.HasPrefix(ipStr, "[") && strings.HasSuffix(ipStr, "]")
+	if bracketed {
+		ipStr = ipStr[1 : len(ipStr)-1]
+	}
 	ip, err := netip.ParseAddr(ipStr)
-	if err != nil {
+	if err != nil || (bracketed && !ip.Is6()) {
 		return ASNInfo{}, false
 	}
 	var rec struct {

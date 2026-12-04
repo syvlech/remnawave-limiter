@@ -716,8 +716,8 @@ func (m *Monitor) handleManualAction(ctx context.Context, cfg *config.Config, us
 
 func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user *api.CachedUser, ips []api.ActiveIP, limit int, violationCount int64, subnetGroups, asnGroups int) {
 	if m.bans != nil && cfg.LinkedSubscriptions && len(cfg.LinkedSubscriptionSuffixes) > 0 {
-		applied, err := m.disableLinkedSubscriptions(ctx, cfg, user.UserID)
-		if !applied {
+		result, err := m.disableLinkedSubscriptions(ctx, cfg, user.UserID)
+		if !result.Applied {
 			if err == nil {
 				m.extendCooldown(ctx, cfg, user.UserID)
 				return
@@ -729,7 +729,7 @@ func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user
 			m.logger.WithError(err).WithField("userID", user.UserID).Warn(i18n.T("log.linked_disable_partial"))
 		}
 		m.extendCooldown(ctx, cfg, user.UserID)
-		m.sendAutoAlert(ctx, cfg, user, ips, limit, cfg.AutoDisableDuration, violationCount, subnetGroups, asnGroups)
+		m.sendAutoAlert(ctx, cfg, user, ips, limit, cfg.AutoDisableDuration, violationCount, subnetGroups, asnGroups, result)
 		return
 	}
 
@@ -762,13 +762,13 @@ func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user
 			Error(i18n.T("log.restore_old_timer"))
 	}
 
-	m.sendAutoAlert(ctx, cfg, user, ips, limit, disabledFor, violationCount, subnetGroups, asnGroups)
+	m.sendAutoAlert(ctx, cfg, user, ips, limit, disabledFor, violationCount, subnetGroups, asnGroups, linkedban.BanResult{})
 }
 
-func (m *Monitor) disableLinkedSubscriptions(ctx context.Context, cfg *config.Config, userID int64) (bool, error) {
+func (m *Monitor) disableLinkedSubscriptions(ctx context.Context, cfg *config.Config, userID int64) (linkedban.BanResult, error) {
 	unlock, err := m.bans.Lock(ctx)
 	if err != nil {
-		return false, err
+		return linkedban.BanResult{}, err
 	}
 	defer unlock()
 	return m.bans.Disable(ctx, userID, cfg.LinkedSubscriptionSuffixes, time.Duration(cfg.AutoDisableDuration)*time.Minute, true)
@@ -783,9 +783,10 @@ func (m *Monitor) notifyDisableFailure(ctx context.Context, userID int64, err er
 	}
 }
 
-func (m *Monitor) sendAutoAlert(ctx context.Context, cfg *config.Config, user *api.CachedUser, ips []api.ActiveIP, limit, disabledFor int, violationCount int64, subnetGroups, asnGroups int) {
+func (m *Monitor) sendAutoAlert(ctx context.Context, cfg *config.Config, user *api.CachedUser, ips []api.ActiveIP, limit, disabledFor int, violationCount int64, subnetGroups, asnGroups int, result linkedban.BanResult) {
 	ev := m.collectEvidence(ctx, user.UserID, ips)
 	text := telegram.FormatAutoAlert(user, ips, limit, disabledFor, violationCount, m.location, subnetGroups, cfg.SubnetGrouping, asnGroups, cfg.ASNGrouping, ev)
+	text = telegram.WithLinkedBanResult(text, result.RelatedUsernames, result.Partial)
 	if err := m.bot.SendAutoAlert(ctx, text, user.UserID); err != nil {
 		m.logger.WithError(err).WithField("userID", user.UserID).Error(i18n.T("log.auto_alert_failed"))
 	}

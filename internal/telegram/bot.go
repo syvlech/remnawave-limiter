@@ -24,8 +24,9 @@ import (
 const (
 	sendTimeout = 60 * time.Second
 
-	updateTimeout = 90 * time.Second
-	answerTimeout = 10 * time.Second
+	updateTimeout          = 90 * time.Second
+	answerTimeout          = 10 * time.Second
+	linkedBanLookupTimeout = 5 * time.Second
 
 	pollTimeout = 31 * time.Second
 	httpTimeout = pollTimeout + 15*time.Second
@@ -130,13 +131,14 @@ func truncateAnswer(s string) string {
 }
 
 type Bot struct {
-	api      *tgbot.Bot
-	chatID   int64
-	threadID int64
-	adminIDs map[int64]bool
-	logger   *logrus.Logger
-	onAction ActionHandler
-	onStats  StatsHandler
+	api                 *tgbot.Bot
+	chatID              int64
+	threadID            int64
+	adminIDs            map[int64]bool
+	logger              *logrus.Logger
+	onAction            ActionHandler
+	onStats             StatsHandler
+	linkedSubscriptions func(context.Context, int64) ([]string, error)
 
 	sendMu sync.Mutex
 
@@ -238,6 +240,10 @@ func (b *Bot) SetStatsHandler(handler StatsHandler) {
 	b.onStats = handler
 }
 
+func (b *Bot) SetLinkedSubscriptionsLookup(lookup func(context.Context, int64) ([]string, error)) {
+	b.linkedSubscriptions = lookup
+}
+
 func (b *Bot) sendRich(ctx context.Context, chatID int64, threadID int, m richMsg) (int, error) {
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -327,15 +333,30 @@ func (b *Bot) sendMsg(ctx context.Context, m richMsg) error {
 }
 
 func (b *Bot) SendManualAlert(ctx context.Context, text string, userID int64, disableDuration int, ignoreDuration int) error {
+	text = b.withManualLinkedBanNote(ctx, text, userID)
 	return b.sendMsg(ctx, richMsg{HTML: text, Rows: manualRows(userID, disableDuration, ignoreDuration)})
 }
 
 func (b *Bot) SendSharedHWIDAlert(ctx context.Context, text string, userID int64, disableDuration, ignoreDuration int, trafficRestore bool) error {
+	text = b.withManualLinkedBanNote(ctx, text, userID)
 	rows := manualRows(userID, disableDuration, ignoreDuration)
 	if trafficRestore {
 		rows = append([][]richButton{trafficRestoreRow(userID)}, rows...)
 	}
 	return b.sendMsg(ctx, richMsg{HTML: text, Rows: rows})
+}
+
+func (b *Bot) withManualLinkedBanNote(ctx context.Context, text string, userID int64) string {
+	if b.linkedSubscriptions == nil {
+		return text
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, linkedBanLookupTimeout)
+	defer cancel()
+	usernames, err := b.linkedSubscriptions(lookupCtx, userID)
+	if err != nil {
+		b.logger.WithError(err).WithField("userID", userID).Warn(i18n.T("log.linked_lookup_failed"))
+	}
+	return withLinkedBanNote(text, usernames, i18n.T("alert.linked.manual"))
 }
 
 func trafficRestoreRow(userID int64) []richButton {

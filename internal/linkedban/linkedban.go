@@ -34,6 +34,12 @@ type Service struct {
 	gate  chan struct{}
 }
 
+type BanResult struct {
+	Applied          bool
+	RelatedUsernames []string
+	Partial          bool
+}
+
 func New(panel panel, store store) *Service {
 	return &Service{panel: panel, store: store, gate: make(chan struct{}, 1)}
 }
@@ -64,6 +70,10 @@ func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, suffixes
 	var users []*api.UserData
 	var errs []error
 	for _, suffix := range append([]string{""}, suffixes...) {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		name := base + suffix
 		if names[name] || name == user.Username || baseName(name, suffixes) != base {
 			continue
@@ -83,24 +93,49 @@ func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, suffixes
 	return users, errors.Join(errs...)
 }
 
-// Disable uses one timer for the group and records the accounts it needs to
-// restore. Callers hold the lock until the panel and Redis operations finish.
-func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, duration time.Duration, automatic bool) (bool, error) {
+func (s *Service) getUser(ctx context.Context, userID int64) (*api.UserData, error) {
 	user, err := s.panel.GetUserByID(ctx, userID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if user.ID != userID || user.Username == "" {
-		return false, fmt.Errorf("invalid user response for %d", userID)
+		return nil, fmt.Errorf("invalid user response for %d", userID)
+	}
+	return user, nil
+}
+
+func usernames(users []*api.UserData) []string {
+	names := make([]string, len(users))
+	for i, user := range users {
+		names[i] = user.Username
+	}
+	return names
+}
+
+func (s *Service) RelatedUsernames(ctx context.Context, userID int64, suffixes []string) ([]string, error) {
+	user, err := s.getUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	related, err := s.relatedUsers(ctx, user, suffixes)
+	return usernames(related), err
+}
+
+// Disable uses one timer for the group and records the accounts it needs to
+// restore. Callers hold the lock until the panel and Redis operations finish.
+func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, duration time.Duration, automatic bool) (BanResult, error) {
+	user, err := s.getUser(ctx, userID)
+	if err != nil {
+		return BanResult{}, err
 	}
 	if automatic && user.Status == "DISABLED" {
-		return false, nil
+		return BanResult{}, nil
 	}
 
 	related, lookupErr := s.relatedUsers(ctx, user, suffixes)
 	owner, err := s.store.LinkedBanAnchor(ctx, userID)
 	if err != nil {
-		return false, err
+		return BanResult{}, err
 	}
 	anchor := owner
 	type peerBan struct {
@@ -108,16 +143,22 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 		tracked bool
 	}
 	var peers []peerBan
+	partial := false
 	for _, peer := range related {
 		peerOwner, err := s.store.LinkedBanAnchor(ctx, peer.ID)
 		if err != nil {
-			return false, err
+			return BanResult{}, err
 		}
 		if anchor == 0 && peerOwner != 0 {
 			anchor = peerOwner
 		}
-		if peer.Status == "ACTIVE" && (peerOwner == 0 || peerOwner == anchor) {
+		if peer.Status != "ACTIVE" {
+			continue
+		}
+		if peerOwner == 0 || peerOwner == anchor {
 			peers = append(peers, peerBan{id: peer.ID, tracked: peerOwner != 0})
+		} else {
+			partial = true
 		}
 	}
 	if anchor == 0 {
@@ -127,10 +168,10 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 	disableErr := s.panel.DisableUser(ctx, userID)
 	alreadyDisabled := api.IsAlreadyDisabled(disableErr)
 	if automatic && alreadyDisabled {
-		return false, nil
+		return BanResult{}, nil
 	}
 	if disableErr != nil && !alreadyDisabled {
-		return false, disableErr
+		return BanResult{}, disableErr
 	}
 
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
@@ -138,7 +179,7 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 	trackSource := owner == 0 && (anchor != userID || len(peers) > 0)
 	if trackSource {
 		if err := s.store.TrackLinkedBan(storeCtx, anchor, userID); err != nil {
-			return false, errors.Join(err, s.rollback(ctx, userID, alreadyDisabled))
+			return BanResult{}, errors.Join(err, s.rollback(ctx, userID, alreadyDisabled))
 		}
 	}
 	if err := s.setTimer(storeCtx, anchor, duration); err != nil {
@@ -148,7 +189,7 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 			defer cancel()
 			rollbackErr = s.store.ForgetLinkedBan(cleanupCtx, anchor, []int64{userID})
 		}
-		return false, errors.Join(err, rollbackErr)
+		return BanResult{}, errors.Join(err, rollbackErr)
 	}
 
 	errs := []error{lookupErr}
@@ -157,7 +198,8 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 			errs = append(errs, fmt.Errorf("linked user %d: %w", peer.id, err))
 		}
 	}
-	return true, errors.Join(errs...)
+	err = errors.Join(errs...)
+	return BanResult{Applied: true, RelatedUsernames: usernames(related), Partial: partial || err != nil}, err
 }
 
 func (s *Service) setTimer(ctx context.Context, anchor int64, duration time.Duration) error {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -146,9 +147,15 @@ func TestDisableFromAnySubscription(t *testing.T) {
 			ctx := context.Background()
 			service, panel, state := setup(t, "")
 			suffixes := []string{"_addsub", "_pro", "_already", "_missing", "_pro"}
-			applied, err := service.Disable(ctx, trigger, suffixes, time.Minute, true)
-			if !applied || err != nil {
-				t.Fatalf("disable: applied=%v, err=%v", applied, err)
+			want := []string{"tg_12345678", "tg_12345678_addsub", "tg_12345678_pro", "tg_12345678_already"}
+			want = slices.Delete(want, int(trigger)-1, int(trigger))
+			preview, err := service.RelatedUsernames(ctx, trigger, suffixes)
+			if err != nil || !slices.Equal(preview, want) {
+				t.Fatalf("preview = %v, want %v, error: %v", preview, want, err)
+			}
+			result, err := service.Disable(ctx, trigger, suffixes, time.Minute, true)
+			if err != nil || !result.Applied || result.Partial || !slices.Equal(result.RelatedUsernames, preview) {
+				t.Fatalf("disable: %+v, error: %v", result, err)
 			}
 			panel.checkStatus(t, "DISABLED", 1, 2, 3, 4)
 			panel.checkStatus(t, "ACTIVE", 5)
@@ -195,8 +202,8 @@ func TestPartialGroupBanCanBeRetried(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "/api/users/2/actions/disable")
 	suffixes := []string{"_addsub", "_pro"}
-	if applied, err := service.Disable(ctx, 1, suffixes, time.Minute, false); !applied || err == nil {
-		t.Fatalf("expected partial ban: applied=%v, err=%v", applied, err)
+	if result, err := service.Disable(ctx, 1, suffixes, time.Minute, false); !result.Applied || !result.Partial || err == nil {
+		t.Fatalf("expected partial ban: %+v, error: %v", result, err)
 	}
 	panel.checkStatus(t, "DISABLED", 1, 3)
 	panel.checkStatus(t, "ACTIVE", 2)
@@ -222,8 +229,8 @@ func TestPartialGroupBanCanBeRetried(t *testing.T) {
 func TestFailedTimerRollsBackBeforeDisablingOtherSubscriptions(t *testing.T) {
 	service, panel, state := setup(t, "")
 	state.timerErr = errors.New("Redis unavailable")
-	if applied, err := service.Disable(context.Background(), 2, []string{"_addsub", "_pro"}, time.Minute, false); applied || !errors.Is(err, state.timerErr) {
-		t.Fatalf("disable with failed timer: applied=%v, err=%v", applied, err)
+	if result, err := service.Disable(context.Background(), 2, []string{"_addsub", "_pro"}, time.Minute, false); result.Applied || !errors.Is(err, state.timerErr) {
+		t.Fatalf("disable with failed timer: %+v, error: %v", result, err)
 	}
 	panel.checkStatus(t, "ACTIVE", 1, 2, 3)
 	if len(state.anchors) != 0 {

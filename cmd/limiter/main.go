@@ -228,6 +228,13 @@ func run() int {
 	bot.SetStatsHandler(mon.StatsText)
 
 	bot.SetActionHandler(newActionHandler(apiClient, redisCache, cfgProvider, logger, subscriptionBans))
+	bot.SetLinkedSubscriptionsLookup(func(ctx context.Context, userID int64) ([]string, error) {
+		current := cfgProvider.Load()
+		if !current.LinkedSubscriptions || len(current.LinkedSubscriptionSuffixes) == 0 {
+			return nil, nil
+		}
+		return subscriptionBans.RelatedUsernames(ctx, userID, current.LinkedSubscriptionSuffixes)
+	})
 
 	if cfg.ASNGrouping && cfg.SubnetGrouping {
 		logger.Warn(i18n.T("log.grouping_priority"))

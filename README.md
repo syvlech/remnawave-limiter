@@ -60,6 +60,7 @@
 | `connections:by-node` | `POST /api/connections/by-node/{nodeUuid}` | запуск сбора IP по ноде |
 | `connections:by-node-result` | `GET /api/connections/by-node/{jobId}` | результат сбора |
 | `users:by-id` | `GET /api/users/{id}` | лимит устройств, данные пользователя и его внутренние сквады |
+| `users:by-username` | `GET /api/users/by-username/{username}` | поиск связанных подписок при `LINKED_SUBSCRIPTIONS=true` |
 | `users:disable` | `POST /api/users/{id}/actions/disable` | отключение подписки |
 | `users:enable` | `POST /api/users/{id}/actions/enable` | кнопка «Включить» и восстановление по таймеру |
 | `connections:drop` | `POST /api/connections/drop` | только кнопка «Сбросить подключения»: алерты режима `manual`, мягкие алерты (`AUTO_NOTIFY_SOFT`) и алерты трафика |
@@ -143,6 +144,8 @@ docker compose logs -f limiter                # проверка
 | `DEFAULT_DEVICE_LIMIT` | `0` | Лимит, если `hwidDeviceLimit` не задан. 0 = без ограничения |
 | `ACTION_MODE` | `manual` | `manual` — алерт с кнопками; `auto` — автоотключение подписки |
 | `AUTO_DISABLE_DURATION` | `15` | Длительность временного отключения (мин). 0 = перманентно. В `manual` добавляет кнопку, в `auto` — время автовосстановления |
+| `LINKED_SUBSCRIPTIONS` | `false` | Распространять баны лимитера на подписки с общим базовым именем |
+| `LINKED_SUBSCRIPTION_SUFFIXES` | — | Суффиксы имён допподписок через запятую, например `_addsub,_pro` |
 | `AUTO_NOTIFY_SOFT` | `false` | Только `auto`. Превышение **в пределах допуска** (`limit < устройств <= limit+TOLERANCE`) даёт информационный алерт без бана. Бан — только выше `limit+TOLERANCE`. Допуск здесь полный: `TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
 | `WEBHOOK_URL` | — | URL для webhook при нарушениях (POST JSON). Пусто = выключен |
 | `WEBHOOK_SECRET` | — | Секрет webhook для HMAC-SHA256 подписей `X-Signature` (тело) и `X-Signature-V2` (`<X-Timestamp>.<тело>`). См. [Webhook](#webhook) (опционально) |
@@ -378,6 +381,17 @@ Cooldown ставится до инкремента, поэтому счётчи
 | Отключить навсегда | Перманентная деактивация подписки |
 | Отключить на N мин | Временная деактивация с автовосстановлением (при `AUTO_DISABLE_DURATION > 0`) |
 | Игнорировать | В whitelist: временно при `IGNORE_DURATION > 0`, иначе навсегда |
+
+### Связанные подписки
+
+Чтобы бан любой подписки отключал всю группу, задайте в `.env` и перезапустите лимитер.
+
+```dotenv
+LINKED_SUBSCRIPTIONS=true
+LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro
+```
+
+Для `tg_12345678`, `tg_12345678_addsub` и `tg_12345678_pro` лимитер ищет аккаунты по точным именам. Связь работает в обе стороны, в автоматическом режиме и при отключении из Telegram. Таймер и кнопка «Включить подписку» восстанавливают аккаунты из сохранённой группы бана. Дополнительные участники, которые уже были отключены, сохраняют свой статус. Лимит устройств проверяется отдельно для каждого аккаунта.
 
 ### Автоматический режим (`ACTION_MODE=auto`)
 

@@ -17,6 +17,7 @@ import (
 	"github.com/remnawave/limiter/internal/geoip"
 	"github.com/remnawave/limiter/internal/hwidshare"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/linkedban"
 	"github.com/remnawave/limiter/internal/monitor"
 	"github.com/remnawave/limiter/internal/settings"
 	"github.com/remnawave/limiter/internal/telegram"
@@ -215,7 +216,8 @@ func run() int {
 		logger.Info(i18n.T("log.webhook_enabled"))
 	}
 
-	mon, err := monitor.New(cfgProvider, apiClient, redisCache, bot, webhookClient, resolver, logger)
+	subscriptionBans := linkedban.New(apiClient, redisCache)
+	mon, err := monitor.New(cfgProvider, apiClient, redisCache, bot, webhookClient, resolver, logger, subscriptionBans)
 	if err != nil {
 		logger.Errorf(i18n.T("log.monitor_failed"), err)
 		return 1
@@ -225,7 +227,7 @@ func run() int {
 	bot.SetSettingsProvider(settingsMgr)
 	bot.SetStatsHandler(mon.StatsText)
 
-	bot.SetActionHandler(newActionHandler(apiClient, redisCache, cfgProvider, logger))
+	bot.SetActionHandler(newActionHandler(apiClient, redisCache, cfgProvider, logger, subscriptionBans))
 
 	if cfg.ASNGrouping && cfg.SubnetGrouping {
 		logger.Warn(i18n.T("log.grouping_priority"))

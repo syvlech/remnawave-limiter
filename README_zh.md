@@ -60,6 +60,7 @@
 | `connections:by-node` | `POST /api/connections/by-node/{nodeUuid}` | 启动节点 IP 收集任务 |
 | `connections:by-node-result` | `GET /api/connections/by-node/{jobId}` | 获取收集结果 |
 | `users:by-id` | `GET /api/users/{id}` | 获取设备限额、用户数据及内部分组 |
+| `users:by-username` | `GET /api/users/by-username/{username}` | 在 `LINKED_SUBSCRIPTIONS=true` 时查找关联订阅 |
 | `users:disable` | `POST /api/users/{id}/actions/disable` | 停用订阅 |
 | `users:enable` | `POST /api/users/{id}/actions/enable` | “启用”按钮及定时恢复 |
 | `connections:drop` | `POST /api/connections/drop` | 仅用于“断开连接”按钮：`manual` 模式告警、容差范围内告警（`AUTO_NOTIFY_SOFT`）和流量告警 |
@@ -143,6 +144,8 @@ docker compose logs -f limiter                # 查看日志
 | `DEFAULT_DEVICE_LIMIT` | `0` | 未设置 `hwidDeviceLimit` 时使用的限额。0 = 不限制 |
 | `ACTION_MODE` | `manual` | `manual`——发送带按钮的告警；`auto`——自动停用订阅 |
 | `AUTO_DISABLE_DURATION` | `15` | 临时停用时长（分钟）。0 = 永久。在 `manual` 模式下添加相应按钮，在 `auto` 模式下设置自动恢复时间 |
+| `LINKED_SUBSCRIPTIONS` | `false` | 将停用操作应用到具有相同基础用户名的订阅 |
+| `LINKED_SUBSCRIPTION_SUFFIXES` | — | 以逗号分隔的用户名后缀，例如 `_addsub,_pro` |
 | `AUTO_NOTIFY_SOFT` | `false` | 仅用于 `auto` 模式。超出数量**在容差范围内**（`limit < 设备数 <= limit+TOLERANCE`）时发送信息告警，不封禁。仅在超过 `limit+TOLERANCE` 时封禁。此处的容差为完整容差：`TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
 | `WEBHOOK_URL` | — | 违规时接收 Webhook 的 URL（POST JSON）。留空 = 禁用 |
 | `WEBHOOK_SECRET` | — | Webhook 密钥，用于 HMAC-SHA256 签名 `X-Signature`（请求体）和 `X-Signature-V2`（`<X-Timestamp>.<请求体>`）。参见 [Webhook](#webhook)（可选） |
@@ -378,6 +381,10 @@ limiter 每 5 分钟发出一次请求，从面板获取最新的 HWID 设备（
 | 永久停用 | 永久停用订阅 |
 | 停用 N 分钟 | 临时停用并自动恢复（当 `AUTO_DISABLE_DURATION > 0` 时） |
 | 忽略 | 加入白名单：`IGNORE_DURATION > 0` 时为临时，否则为永久 |
+
+### 关联订阅
+
+在 `.env` 中设置 `LINKED_SUBSCRIPTIONS=true` 和 `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro`，然后重启 limiter。停用 `tg_12345678`、`tg_12345678_addsub` 或 `tg_12345678_pro` 中的任意订阅，都会停用同组中的活跃账号。自动与 Telegram 手动停用均适用。定时恢复或“启用订阅”按钮会恢复此次停用所记录的账号。设备限额仍按账号单独检查。
 
 ### 自动模式（`ACTION_MODE=auto`）
 

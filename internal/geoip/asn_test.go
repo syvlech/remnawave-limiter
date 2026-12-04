@@ -79,6 +79,11 @@ func mmdbMap(pairs ...[]byte) []byte {
 
 func writeTestMMDB(t *testing.T, path string, asn uint32, org string) {
 	t.Helper()
+	writeTestMMDBWithIPVersion(t, path, asn, org, 4)
+}
+
+func writeTestMMDBWithIPVersion(t *testing.T, path string, asn uint32, org string, ipVersion uint64) {
+	t.Helper()
 	const nodeCount = 1
 	ptr := nodeCount + 16
 	tree := []byte{0, 0, byte(ptr), 0, 0, byte(ptr)}
@@ -97,7 +102,7 @@ func writeTestMMDB(t *testing.T, path string, asn uint32, org string) {
 		mmdbString("build_epoch"), mmdbUint(9, 1),
 		mmdbString("database_type"), mmdbString("Test-ASN"),
 		mmdbString("description"), mmdbMap(),
-		mmdbString("ip_version"), mmdbUint(5, 4),
+		mmdbString("ip_version"), mmdbUint(5, ipVersion),
 		mmdbString("languages"), []byte{0, 11 - 7},
 		mmdbString("node_count"), mmdbUint(6, nodeCount),
 		mmdbString("record_size"), mmdbUint(5, 24),
@@ -135,6 +140,51 @@ func TestDBResolver_LookupAndReload(t *testing.T) {
 	}
 	if _, ok := d.Lookup("203.0.113.7"); ok {
 		t.Error("после Close поиск не должен находить записи")
+	}
+}
+
+func TestDBResolver_LookupAddressFormats(t *testing.T) {
+	v4Path := filepath.Join(t.TempDir(), "asn-v4.mmdb")
+	writeTestMMDB(t, v4Path, 64500, "IPv4 Test Net")
+	v4, err := NewDBResolver(v4Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v4.Close()
+
+	v6Path := filepath.Join(t.TempDir(), "asn-v6.mmdb")
+	writeTestMMDBWithIPVersion(t, v6Path, 64501, "IPv6 Test Net", 6)
+	v6, err := NewDBResolver(v6Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v6.Close()
+
+	wantV4 := ASNInfo{Number: 64500, Org: "IPv4 Test Net"}
+	wantV6 := ASNInfo{Number: 64501, Org: "IPv6 Test Net"}
+	tests := []struct {
+		name string
+		db   *DBResolver
+		ip   string
+		want ASNInfo
+	}{
+		{"IPv4", v4, "203.0.113.7", wantV4},
+		{"IPv4 with whitespace", v4, " 203.0.113.7\t", wantV4},
+		{"IPv4-mapped IPv6", v4, "::ffff:203.0.113.7", wantV4},
+		{"bare IPv6", v6, "2001:db8::1234", wantV6},
+		{"bracketed IPv6", v6, "[2001:db8::1234]", wantV6},
+		{"bracketed IPv6 with whitespace", v6, " \t[2001:db8::1234]\n", wantV6},
+		{"missing closing bracket", v6, "[2001:db8::1234", ASNInfo{}},
+		{"IPv6 with port", v6, "[2001:db8::1234]:443", ASNInfo{}},
+		{"bracketed IPv4", v4, "[203.0.113.7]", ASNInfo{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantOK := tt.want.Number != 0
+			if got, ok := tt.db.Lookup(tt.ip); got != tt.want || ok != wantOK {
+				t.Errorf("Lookup(%q) = (%+v, %v), want (%+v, %v)", tt.ip, got, ok, tt.want, wantOK)
+			}
+		})
 	}
 }
 

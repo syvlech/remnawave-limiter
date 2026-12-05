@@ -18,13 +18,19 @@ import (
 )
 
 type memoryStore struct {
+	sequence     int64
 	anchors      map[int64]int64
 	timers       map[int64]time.Duration
 	linkedTimers map[int64]time.Duration
 	timerErr     error
 }
 
-func (s *memoryStore) LinkedBanAnchor(_ context.Context, id int64) (int64, error) {
+func (s *memoryStore) NextLinkedBanID(context.Context) (int64, error) {
+	s.sequence--
+	return s.sequence, nil
+}
+
+func (s *memoryStore) LinkedBanGroup(_ context.Context, id int64) (int64, error) {
 	return s.anchors[id], nil
 }
 
@@ -39,15 +45,30 @@ func (s *memoryStore) LinkedBanMembers(_ context.Context, anchor int64) ([]int64
 }
 
 func (s *memoryStore) TrackLinkedBan(_ context.Context, anchor, id int64) error {
+	s.detach(id)
 	s.anchors[id] = anchor
+	delete(s.timers, id)
 	return nil
 }
 
-func (s *memoryStore) ForgetLinkedBan(_ context.Context, _ int64, ids []int64) error {
+func (s *memoryStore) ForgetLinkedBan(_ context.Context, groupID int64, ids []int64) error {
 	for _, id := range ids {
-		delete(s.anchors, id)
+		if s.anchors[id] == groupID {
+			delete(s.anchors, id)
+		}
 	}
 	return nil
+}
+
+func (s *memoryStore) detach(id int64) {
+	oldGroup := s.anchors[id]
+	delete(s.anchors, id)
+	for _, groupID := range s.anchors {
+		if groupID == oldGroup {
+			return
+		}
+	}
+	delete(s.linkedTimers, oldGroup)
 }
 
 func (s *memoryStore) SetRestoreTimer(_ context.Context, id int64, duration time.Duration) error {
@@ -55,13 +76,13 @@ func (s *memoryStore) SetRestoreTimer(_ context.Context, id int64, duration time
 		return s.timerErr
 	}
 	s.timers[id] = duration
-	delete(s.anchors, id)
+	s.detach(id)
 	return nil
 }
 
 func (s *memoryStore) RemoveRestoreTimer(_ context.Context, id int64) error {
 	delete(s.timers, id)
-	delete(s.anchors, id)
+	s.detach(id)
 	return nil
 }
 
@@ -179,15 +200,15 @@ func TestDisableFromAnySubscription(t *testing.T) {
 				t.Fatalf("preview = %v, want %v, error: %v", preview, want, err)
 			}
 			result, err := service.Disable(ctx, trigger, cfg, time.Minute, true)
-			if err != nil || !result.Applied || result.Partial || result.RestoreAnchor != trigger || !slices.Equal(result.RelatedUsernames, preview) {
+			if err != nil || !result.Applied || result.Partial || result.RestoreGroupID >= 0 || !slices.Equal(result.RelatedUsernames, preview) {
 				t.Fatalf("disable: %+v, error: %v", result, err)
 			}
 			panel.checkStatus(t, "DISABLED", 1, 2, 3, 4)
 			panel.checkStatus(t, "ACTIVE", 5)
-			if len(state.linkedTimers) != 1 || state.linkedTimers[trigger] != time.Minute || len(state.anchors) != 3 {
+			if len(state.linkedTimers) != 1 || state.linkedTimers[result.RestoreGroupID] != time.Minute || len(state.anchors) != 3 {
 				t.Fatalf("timers=%v, anchors=%v", state.linkedTimers, state.anchors)
 			}
-			if err := service.RestoreGroup(ctx, trigger, false); err != nil {
+			if err := service.RestoreGroup(ctx, result.RestoreGroupID, false); err != nil {
 				t.Fatal(err)
 			}
 			panel.checkStatus(t, "ACTIVE", 1, 2, 3)
@@ -199,34 +220,43 @@ func TestDisableFromAnySubscription(t *testing.T) {
 	}
 }
 
-func TestManualActionsUseExistingGroup(t *testing.T) {
+func TestNewBanDoesNotAdoptManuallyDisabledMemberOfOldGroup(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "")
 	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
-	if _, err := service.Disable(ctx, 2, cfg, time.Minute, false); err != nil {
+	previous, err := service.Disable(ctx, 1, cfg, 0, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	panel.checkStatus(t, "DISABLED", 1, 2, 3)
-	result, err := service.Disable(ctx, 3, cfg, 0, false)
-	if err != nil || result.RestoreAnchor != 2 {
-		t.Fatalf("permanent group ban: %+v, %v", result, err)
+	for _, id := range []int64{1, 2, 3} {
+		if err := service.panel.EnableUser(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(state.linkedTimers) != 0 {
-		t.Fatalf("permanent group ban left timers: %v", state.linkedTimers)
-	}
-	if err := service.RestoreGroup(ctx, result.RestoreAnchor, true); err != nil {
+	if err := service.panel.DisableUser(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	panel.checkStatus(t, "ACTIVE", 1, 2, 3)
-	panel.checkStatus(t, "DISABLED", 4)
+	result, err := service.Disable(ctx, 1, cfg, time.Minute, false)
+	if err != nil || result.RestoreGroupID >= 0 || result.RestoreGroupID == previous.RestoreGroupID {
+		t.Fatalf("new ban reused the old group: %+v, %v", result, err)
+	}
+	if state.anchors[2] == result.RestoreGroupID {
+		t.Fatal("the new ban took ownership of a panel-disabled subscription")
+	}
+	if err := service.RestoreGroup(ctx, result.RestoreGroupID, false); err != nil {
+		t.Fatal(err)
+	}
+	panel.checkStatus(t, "ACTIVE", 1, 3)
+	panel.checkStatus(t, "DISABLED", 2)
 }
 
 func TestPartialGroupBanCanBeRetried(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "/api/users/2/actions/disable")
 	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
-	if result, err := service.Disable(ctx, 1, cfg, time.Minute, false); !result.Applied || !result.Partial || err == nil {
-		t.Fatalf("expected partial ban: %+v, error: %v", result, err)
+	first, err := service.Disable(ctx, 1, cfg, time.Minute, false)
+	if !first.Applied || !first.Partial || err == nil {
+		t.Fatalf("expected partial ban: %+v, error: %v", first, err)
 	}
 	panel.checkStatus(t, "DISABLED", 1, 3)
 	panel.checkStatus(t, "ACTIVE", 2)
@@ -236,11 +266,17 @@ func TestPartialGroupBanCanBeRetried(t *testing.T) {
 	panel.mu.Lock()
 	panel.failPath = ""
 	panel.mu.Unlock()
-	if _, err := service.Disable(ctx, 1, cfg, time.Minute, false); err != nil {
-		t.Fatal(err)
+	second, err := service.Disable(ctx, 1, cfg, time.Minute, false)
+	if err != nil || !second.Applied || second.RestoreGroupID == first.RestoreGroupID {
+		t.Fatalf("retry: %+v, error: %v", second, err)
 	}
 	panel.checkStatus(t, "DISABLED", 1, 2, 3)
-	if err := service.RestoreGroup(ctx, 1, true); err != nil {
+	if err := service.RestoreGroup(ctx, second.RestoreGroupID, true); err != nil {
+		t.Fatal(err)
+	}
+	panel.checkStatus(t, "ACTIVE", 2)
+	panel.checkStatus(t, "DISABLED", 1, 3)
+	if err := service.RestoreGroup(ctx, first.RestoreGroupID, true); err != nil {
 		t.Fatal(err)
 	}
 	panel.checkStatus(t, "ACTIVE", 1, 2, 3)
@@ -266,13 +302,14 @@ func TestRestoreRetriesUsingStoredGroup(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "")
 	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
-	if _, err := service.Disable(ctx, 2, cfg, time.Minute, true); err != nil {
+	result, err := service.Disable(ctx, 2, cfg, time.Minute, true)
+	if err != nil {
 		t.Fatal(err)
 	}
 	panel.mu.Lock()
 	panel.failPath = "/api/users/2/actions/enable"
 	panel.mu.Unlock()
-	if err := service.RestoreGroup(ctx, 2, false); err == nil {
+	if err := service.RestoreGroup(ctx, result.RestoreGroupID, false); err == nil {
 		t.Fatal("expected a restore error")
 	}
 	panel.checkStatus(t, "ACTIVE", 1, 3)
@@ -285,7 +322,7 @@ func TestRestoreRetriesUsingStoredGroup(t *testing.T) {
 	panel.failPath = ""
 	panel.mu.Unlock()
 	restarted := New(service.panel, state)
-	if err := restarted.RestoreGroup(ctx, 2, false); err != nil {
+	if err := restarted.RestoreGroup(ctx, result.RestoreGroupID, false); err != nil {
 		t.Fatal(err)
 	}
 	panel.checkStatus(t, "ACTIVE", 1, 2, 3)
@@ -315,13 +352,13 @@ func TestMatchingTelegramIDFiltersPreviewAndBan(t *testing.T) {
 		t.Fatalf("preview = %v, error: %v", preview, err)
 	}
 	result, err := service.Disable(ctx, 2, cfg, time.Minute, true)
-	if err != nil || result.RestoreAnchor != 2 || !slices.Equal(result.RelatedUsernames, preview) {
+	if err != nil || result.RestoreGroupID >= 0 || !slices.Equal(result.RelatedUsernames, preview) {
 		t.Fatalf("disable: %+v, error: %v", result, err)
 	}
 	panel.checkStatus(t, "DISABLED", 1, 2)
 	panel.checkStatus(t, "ACTIVE", 3, 5, 6)
 	result, err = service.Disable(ctx, 6, cfg, time.Minute, true)
-	if err != nil || !result.Applied || result.RestoreAnchor != 0 || len(result.RelatedUsernames) != 0 {
+	if err != nil || !result.Applied || result.RestoreGroupID != 0 || len(result.RelatedUsernames) != 0 {
 		t.Fatalf("disable without Telegram ID: %+v, error: %v", result, err)
 	}
 }
@@ -330,7 +367,8 @@ func TestMatchingTelegramIDDoesNotRenewAnIncompatibleGroup(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "")
 	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
-	if _, err := service.Disable(ctx, 1, cfg, time.Minute, false); err != nil {
+	previous, err := service.Disable(ctx, 1, cfg, time.Minute, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	owner, other := int64(42), int64(43)
@@ -341,28 +379,33 @@ func TestMatchingTelegramIDDoesNotRenewAnIncompatibleGroup(t *testing.T) {
 		panel.users[id] = user
 	}
 	panel.mu.Unlock()
+	for _, id := range []int64{1, 2} {
+		if err := service.panel.EnableUser(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg.LinkedSubscriptionsMatchTelegramID = true
 	result, err := service.Disable(ctx, 1, cfg, 2*time.Minute, false)
-	if err != nil || !result.Applied || !result.Partial || result.RestoreAnchor != 0 {
+	if err != nil || !result.Applied || result.Partial || result.RestoreGroupID >= 0 || result.RestoreGroupID == previous.RestoreGroupID {
 		t.Fatalf("disable: %+v, error: %v", result, err)
 	}
-	if state.anchors[1] != 0 || state.linkedTimers[1] != time.Minute || state.timers[1] != 2*time.Minute {
+	if state.anchors[3] != previous.RestoreGroupID || state.linkedTimers[previous.RestoreGroupID] != time.Minute || state.linkedTimers[result.RestoreGroupID] != 2*time.Minute {
 		t.Fatalf("anchors = %v, linked timers = %v, individual timers = %v", state.anchors, state.linkedTimers, state.timers)
 	}
 }
 
-func TestGroupRestoreLeavesIndividualBanOnFormerAnchor(t *testing.T) {
+func TestGroupRestoreLeavesIndividualBanOnFormerMember(t *testing.T) {
 	ctx := context.Background()
 	service, panel, state := setup(t, "")
 	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
 	result, err := service.Disable(ctx, 1, cfg, time.Minute, true)
-	if err != nil || result.RestoreAnchor != 1 {
+	if err != nil || result.RestoreGroupID >= 0 {
 		t.Fatalf("disable: %+v, %v", result, err)
 	}
 	if err := state.SetRestoreTimer(ctx, 1, 2*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.RestoreGroup(ctx, result.RestoreAnchor, true); err != nil {
+	if err := service.RestoreGroup(ctx, result.RestoreGroupID, true); err != nil {
 		t.Fatal(err)
 	}
 	panel.checkStatus(t, "DISABLED", 1)

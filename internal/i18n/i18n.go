@@ -250,9 +250,12 @@ var translations = map[string]map[string]string{
 		"setting.SHARED_HWID_TRAFFIC_LIMIT_MB":      "Лимит трафика при общем HWID (МБ)",
 		"setting_hint.SHARED_HWID_TRAFFIC_LIMIT_MB": "Новому аккаунту, у которого нашёлся общий HWID, лимитер сам ставит этот лимит трафика (trafficLimitBytes), обычно 100 МБ. Работает только вместе с фильтром SHARED_HWID_SQUAD_UUIDS, чтобы не задеть платных. Меньший лимит не повышается. Если уже израсходовано больше, панель переведёт аккаунт в LIMITED. Прежний лимит хранится 30 дней, его возвращает кнопка «Вернуть трафик». 0 — выключено.",
 
-		"restore.message":     "🔓 Подписка <code>%d</code> автоматически включена по таймеру",
-		"restore.failed":      "⚠️ Не удалось включить подписку <code>%d</code> по таймеру — включите её вручную в панели",
-		"auto.disable_failed": "⚠️ Не удалось отключить подписку <code>%d</code> за превышение лимита устройств — отключите её вручную в панели",
+		"restore.message": "🔓 Подписка <code>%d</code> автоматически включена по таймеру",
+		"restore.failed":  "⚠️ Не удалось включить подписку <code>%d</code> по таймеру — включите её вручную в панели",
+
+		"restore.group_message": "🔓 Группа подписок автоматически включена по таймеру",
+		"restore.group_failed":  "⚠️ Не удалось включить всю группу по таймеру. Проверьте подписки в панели.",
+		"auto.disable_failed":   "⚠️ Не удалось отключить подписку <code>%d</code> за превышение лимита устройств — отключите её вручную в панели",
 
 		"duration.forever": "навсегда",
 		"duration.min":     "мин",
@@ -540,9 +543,12 @@ var translations = map[string]map[string]string{
 		"setting.SHARED_HWID_TRAFFIC_LIMIT_MB":      "Traffic limit on shared HWID (MB)",
 		"setting_hint.SHARED_HWID_TRAFFIC_LIMIT_MB": "The limiter sets this traffic limit (trafficLimitBytes) on a new account whose HWID is shared, usually 100 MB. Works only together with the SHARED_HWID_SQUAD_UUIDS filter, so paying users are not hit. A lower limit is never raised. If more has already been used, the panel moves the account to LIMITED. The previous limit is kept for 30 days and the “Restore traffic” button puts it back. 0 = off.",
 
-		"restore.message":     "🔓 Subscription <code>%d</code> automatically enabled by timer",
-		"restore.failed":      "⚠️ Failed to enable subscription <code>%d</code> by timer — enable it manually in the panel",
-		"auto.disable_failed": "⚠️ Failed to disable subscription <code>%d</code> for exceeding the device limit — disable it manually in the panel",
+		"restore.message": "🔓 Subscription <code>%d</code> automatically enabled by timer",
+		"restore.failed":  "⚠️ Failed to enable subscription <code>%d</code> by timer — enable it manually in the panel",
+
+		"restore.group_message": "🔓 Subscription group automatically enabled by timer",
+		"restore.group_failed":  "⚠️ The timer could not enable the entire group. Check the subscriptions in the panel.",
+		"auto.disable_failed":   "⚠️ Failed to disable subscription <code>%d</code> for exceeding the device limit — disable it manually in the panel",
 
 		"duration.forever": "forever",
 		"duration.min":     "min",
@@ -830,9 +836,12 @@ var translations = map[string]map[string]string{
 		"setting.SHARED_HWID_TRAFFIC_LIMIT_MB":      "共用 HWID 时的流量限制（MB）",
 		"setting_hint.SHARED_HWID_TRAFFIC_LIMIT_MB": "发现共用 HWID 的新账户时，limiter 会自动为其设置此流量限制（trafficLimitBytes），通常为 100 MB。仅在设置了 SHARED_HWID_SQUAD_UUIDS 过滤时生效，以免影响付费用户。不会提高已更低的限制。如果已用流量超过该值，面板会将账户转为 LIMITED。之前的限制保存 30 天，可通过“恢复流量”按钮恢复。0 表示关闭。",
 
-		"restore.message":     "🔓 订阅 <code>%d</code> 已按定时任务自动启用",
-		"restore.failed":      "⚠️ 定时启用订阅 <code>%d</code> 失败，请在面板中手动启用",
-		"auto.disable_failed": "⚠️ 因设备超限停用订阅 <code>%d</code> 失败，请在面板中手动停用",
+		"restore.message": "🔓 订阅 <code>%d</code> 已按定时任务自动启用",
+		"restore.failed":  "⚠️ 定时启用订阅 <code>%d</code> 失败，请在面板中手动启用",
+
+		"restore.group_message": "🔓 订阅组已按定时任务自动启用",
+		"restore.group_failed":  "⚠️ 定时任务未能启用整个订阅组，请在面板中检查订阅。",
+		"auto.disable_failed":   "⚠️ 因设备超限停用订阅 <code>%d</code> 失败，请在面板中手动停用",
 
 		"duration.forever": "永久",
 		"duration.min":     "分钟",

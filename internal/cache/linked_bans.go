@@ -12,6 +12,7 @@ import (
 
 const (
 	keyLinkedBanAnchors       = "linked-ban:anchors"
+	keyLinkedBanSequence      = "linked-ban:sequence"
 	prefixLinkedBanMembers    = "linked-ban:members:"
 	keyLinkedRestoreQ         = "restore:linked-queue"
 	keyLinkedRestoreMigrated  = "restore:linked-queue-migrated"
@@ -63,18 +64,24 @@ func (c *Cache) MigrateLinkedRestoreTimers(ctx context.Context) error {
 	return err
 }
 
-var updateIndividualRestoreTimer = redis.NewScript(`
-	local id = ARGV[1]
-	local anchor = redis.call('HGET', KEYS[2], id)
-	if anchor then
-		local members = ARGV[3] .. anchor
-		redis.call('HDEL', KEYS[2], id)
-		redis.call('SREM', members, id)
-		if redis.call('SCARD', members) == 0 then
-			redis.call('ZREM', KEYS[3], anchor)
-			redis.call('DEL', ARGV[4] .. ARGV[5] .. anchor)
+const detachLinkedBanLua = `
+	local function detach(id, except)
+		local group = redis.call('HGET', KEYS[2], id)
+		if group and group ~= except then
+			local members = ARGV[3] .. group
+			redis.call('HDEL', KEYS[2], id)
+			redis.call('SREM', members, id)
+			if redis.call('SCARD', members) == 0 then
+				redis.call('ZREM', KEYS[3], group)
+				redis.call('DEL', ARGV[4] .. ARGV[5] .. group)
+			end
 		end
 	end
+`
+
+var updateIndividualRestoreTimer = redis.NewScript(detachLinkedBanLua + `
+	local id = ARGV[1]
+	detach(id)
 	redis.call('DEL', ARGV[4] .. id)
 	if ARGV[2] == '' then
 		redis.call('ZREM', KEYS[1], id)
@@ -89,23 +96,21 @@ func (c *Cache) updateIndividualRestoreTimer(ctx context.Context, userID int64, 
 		formatUserID(userID), due, prefixLinkedBanMembers, prefixRestoreAttempts, linkedRestoreMemberPrefix).Err()
 }
 
-func (c *Cache) StartLinkedBan(ctx context.Context, anchor, userID int64, duration time.Duration) error {
-	id := formatUserID(anchor)
-	_, err := c.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		trackLinkedBan(ctx, pipe, anchor, userID)
-		if duration > 0 {
-			pipe.ZAdd(ctx, keyLinkedRestoreQ, redis.Z{Score: float64(time.Now().Add(duration).Unix()), Member: id})
-		} else {
-			pipe.ZRem(ctx, keyLinkedRestoreQ, id)
-			pipe.Del(ctx, prefixRestoreAttempts+linkedRestoreMemberPrefix+id)
-		}
-		return nil
-	})
-	return err
+// New group IDs are negative so they cannot collide with legacy user-ID anchors.
+func (c *Cache) NextLinkedBanID(ctx context.Context) (int64, error) {
+	return c.client.Decr(ctx, keyLinkedBanSequence).Result()
 }
 
-func (c *Cache) RemoveLinkedRestoreTimer(ctx context.Context, anchor int64) error {
-	id := formatUserID(anchor)
+func (c *Cache) StartLinkedBan(ctx context.Context, groupID, userID int64, duration time.Duration) error {
+	due := ""
+	if duration > 0 {
+		due = strconv.FormatInt(time.Now().Add(duration).Unix(), 10)
+	}
+	return c.trackLinkedBan(ctx, groupID, userID, due)
+}
+
+func (c *Cache) RemoveLinkedRestoreTimer(ctx context.Context, groupID int64) error {
+	id := formatUserID(groupID)
 	_, err := c.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		pipe.ZRem(ctx, keyLinkedRestoreQ, id)
 		pipe.Del(ctx, prefixRestoreAttempts+linkedRestoreMemberPrefix+id)
@@ -114,16 +119,16 @@ func (c *Cache) RemoveLinkedRestoreTimer(ctx context.Context, anchor int64) erro
 	return err
 }
 
-func (c *Cache) LinkedBanAnchor(ctx context.Context, userID int64) (int64, error) {
-	anchor, err := c.client.HGet(ctx, keyLinkedBanAnchors, formatUserID(userID)).Int64()
+func (c *Cache) LinkedBanGroup(ctx context.Context, userID int64) (int64, error) {
+	groupID, err := c.client.HGet(ctx, keyLinkedBanAnchors, formatUserID(userID)).Int64()
 	if err == redis.Nil {
 		return 0, nil
 	}
-	return anchor, err
+	return groupID, err
 }
 
-func (c *Cache) LinkedBanMembers(ctx context.Context, anchor int64) ([]int64, error) {
-	members, err := c.client.SMembers(ctx, prefixLinkedBanMembers+formatUserID(anchor)).Result()
+func (c *Cache) LinkedBanMembers(ctx context.Context, groupID int64) ([]int64, error) {
+	members, err := c.client.SMembers(ctx, prefixLinkedBanMembers+formatUserID(groupID)).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -138,31 +143,45 @@ func (c *Cache) LinkedBanMembers(ctx context.Context, anchor int64) ([]int64, er
 	return ids, nil
 }
 
-func (c *Cache) TrackLinkedBan(ctx context.Context, anchor, userID int64) error {
-	_, err := c.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		trackLinkedBan(ctx, pipe, anchor, userID)
-		return nil
-	})
-	return err
+func (c *Cache) TrackLinkedBan(ctx context.Context, groupID, userID int64) error {
+	return c.trackLinkedBan(ctx, groupID, userID, "")
 }
 
-func trackLinkedBan(ctx context.Context, pipe redis.Pipeliner, anchor, userID int64) {
-	id, group := formatUserID(userID), formatUserID(anchor)
-	pipe.HSet(ctx, keyLinkedBanAnchors, id, group)
-	pipe.SAdd(ctx, prefixLinkedBanMembers+group, id)
-	pipe.ZRem(ctx, keyRestoreQ, id)
-	pipe.Del(ctx, prefixRestoreAttempts+id)
+var attachLinkedBan = redis.NewScript(detachLinkedBanLua + `
+	local id, group = ARGV[1], ARGV[2]
+	detach(id, group)
+	redis.call('HSET', KEYS[2], id, group)
+	redis.call('SADD', ARGV[3] .. group, id)
+	redis.call('ZREM', KEYS[1], id)
+	redis.call('DEL', ARGV[4] .. id)
+	if ARGV[6] ~= '' then
+		redis.call('ZADD', KEYS[3], ARGV[6], group)
+	end
+	return 1
+`)
+
+func (c *Cache) trackLinkedBan(ctx context.Context, groupID, userID int64, due string) error {
+	return attachLinkedBan.Run(ctx, c.client, []string{keyRestoreQ, keyLinkedBanAnchors, keyLinkedRestoreQ},
+		formatUserID(userID), formatUserID(groupID), prefixLinkedBanMembers, prefixRestoreAttempts, linkedRestoreMemberPrefix, due).Err()
 }
 
-func (c *Cache) ForgetLinkedBan(ctx context.Context, anchor int64, userIDs []int64) error {
-	ids := make([]string, len(userIDs))
-	for i, id := range userIDs {
-		ids[i] = formatUserID(id)
+var forgetLinkedBan = redis.NewScript(`
+	for i = 2, #ARGV do
+		local id = ARGV[i]
+		if redis.call('HGET', KEYS[1], id) == ARGV[1] then
+			redis.call('HDEL', KEYS[1], id)
+		end
+		redis.call('SREM', KEYS[2], id)
+	end
+	return 1
+`)
+
+func (c *Cache) ForgetLinkedBan(ctx context.Context, groupID int64, userIDs []int64) error {
+	group := formatUserID(groupID)
+	args := make([]any, 1, len(userIDs)+1)
+	args[0] = group
+	for _, id := range userIDs {
+		args = append(args, formatUserID(id))
 	}
-	_, err := c.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.HDel(ctx, keyLinkedBanAnchors, ids...)
-		pipe.SRem(ctx, prefixLinkedBanMembers+formatUserID(anchor), ids)
-		return nil
-	})
-	return err
+	return forgetLinkedBan.Run(ctx, c.client, []string{keyLinkedBanAnchors, prefixLinkedBanMembers + group}, args...).Err()
 }

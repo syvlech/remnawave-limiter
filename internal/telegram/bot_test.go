@@ -361,17 +361,17 @@ func TestHandleCallback_RichAlertDropHasNoUndo(t *testing.T) {
 
 func TestDisableAlertRestoresTheRecordedGroup(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 66, nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return -66, nil })
 	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "disable:77"))
 	fields := fake.find("editMessageText")[0].fields
-	if !strings.Contains(fields["reply_markup"], `"callback_data":"enable_linked:66"`) {
+	if !strings.Contains(fields["reply_markup"], `"callback_data":"enable_linked:-66"`) {
 		t.Fatalf("restore action uses the wrong scope: %s", fields["reply_markup"])
 	}
-	if err := b.SendAutoAlert(context.Background(), "<p>alert</p>", 77, 66); err != nil {
+	if err := b.SendAutoAlert(context.Background(), "<p>alert</p>", 77, -66); err != nil {
 		t.Fatal(err)
 	}
 	fields = fake.find("sendRichMessage")[0].fields
-	if got := buttonData(richHTML(t, fields)); got != "enable_linked:66" {
+	if got := buttonData(richHTML(t, fields)); got != "enable_linked:-66" {
 		t.Fatalf("automatic restore action = %q", got)
 	}
 }
@@ -486,6 +486,9 @@ func TestParseActionData(t *testing.T) {
 		ok   bool
 	}{
 		{"disable:77", Action{Name: "disable", UserID: 77}, true},
+		{"enable_linked:-66", Action{Name: "enable_linked", UserID: -66}, true},
+		{"enable_linked:66", Action{Name: "enable_linked", UserID: 66}, true},
+		{"enable_single:-66", Action{}, false},
 		{"ignore_temp:77:60", Action{Name: "ignore_temp", UserID: 77, Minutes: 60}, true},
 		{"disable_temp:9223372036854775807:1440", Action{Name: "disable_temp", UserID: 9223372036854775807, Minutes: 1440}, true},
 		{"ignore_temp:77:0", Action{}, false},

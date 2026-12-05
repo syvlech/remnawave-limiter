@@ -86,7 +86,7 @@ func runAction(t *testing.T, cfg *config.Config, a telegram.Action) ([]string, e
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
 	backend := &fakeBackend{}
-	handler := newActionHandler(backend, backend, config.NewProvider(cfg), logger)
+	handler := newActionHandler(backend, backend, config.NewProvider(cfg), logger, nil)
 	err := handler(context.Background(), a)
 	return backend.calls, err
 }
@@ -166,7 +166,7 @@ func TestActionHandler_AlreadyInTargetStateStillUpdatesTimer(t *testing.T) {
 	}
 	for _, tc := range cases {
 		backend := &alreadyBackend{}
-		handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger)
+		handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger, nil)
 		if err := handler(context.Background(), tc.a); err != nil {
 			t.Errorf("%s: ответ панели «уже в этом состоянии» не ошибка: %v", tc.a.Name, err)
 		}
@@ -197,7 +197,7 @@ func TestActionHandler_DisableTempRollsBackWithoutTimer(t *testing.T) {
 	action := telegram.Action{Name: "disable_temp", UserID: 7, Minutes: 30}
 
 	backend := &timerFailBackend{}
-	handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger)
+	handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger, nil)
 	err := handler(context.Background(), action)
 	if err == nil {
 		t.Fatal("сбой записи таймера должен вернуться ошибкой")
@@ -207,7 +207,7 @@ func TestActionHandler_DisableTempRollsBackWithoutTimer(t *testing.T) {
 	}
 
 	stuck := &timerFailBackend{enableErr: errors.New("panel down")}
-	handler = newActionHandler(stuck, stuck, config.NewProvider(&config.Config{}), logger)
+	handler = newActionHandler(stuck, stuck, config.NewProvider(&config.Config{}), logger, nil)
 	rolledBack, missing := err.Error(), ""
 	if err := handler(context.Background(), action); err != nil {
 		missing = err.Error()
@@ -241,7 +241,7 @@ func TestActionHandler_TrafficRestore(t *testing.T) {
 	}
 	for _, tc := range cases {
 		backend := &fakeBackend{user: tc.user, cut: tc.cut}
-		handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger)
+		handler := newActionHandler(backend, backend, config.NewProvider(&config.Config{}), logger, nil)
 		err := handler(context.Background(), telegram.Action{Name: telegram.ActionTrafficRestore, UserID: 7})
 		if tc.stale != errors.Is(err, telegram.ErrStaleAction) {
 			t.Errorf("%s: ошибка %v, ожидалась устаревшая кнопка: %v", tc.name, err, tc.stale)

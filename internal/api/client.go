@@ -584,9 +584,25 @@ func (c *Client) FetchUsersIPs(ctx context.Context, nodeUUID string) ([]UserIPEn
 }
 
 func (c *Client) GetUserByID(ctx context.Context, userID int64) (*UserData, error) {
-	data, err := c.doRequest(ctx, http.MethodGet, "/api/users/"+strconv.FormatInt(userID, 10), nil)
+	user, err := c.getUser(ctx, strconv.FormatInt(userID, 10))
 	if err != nil {
 		return nil, fmt.Errorf("get user by id %d: %w", userID, err)
+	}
+	return user, nil
+}
+
+func (c *Client) GetUserByUsername(ctx context.Context, username string) (*UserData, error) {
+	user, err := c.getUser(ctx, "by-username/"+url.PathEscape(username))
+	if err != nil {
+		return nil, fmt.Errorf("get user by username %q: %w", username, err)
+	}
+	return user, nil
+}
+
+func (c *Client) getUser(ctx context.Context, path string) (*UserData, error) {
+	data, err := c.doRequest(ctx, http.MethodGet, "/api/users/"+path, nil)
+	if err != nil {
+		return nil, err
 	}
 
 	var resp UserResponse

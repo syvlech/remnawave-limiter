@@ -11,6 +11,7 @@ import (
 	"github.com/remnawave/limiter/internal/cache"
 	"github.com/remnawave/limiter/internal/config"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/linkedban"
 	"github.com/remnawave/limiter/internal/telegram"
 )
 
@@ -33,22 +34,36 @@ type actionStore interface {
 
 const actionStoreTimeout = 10 * time.Second
 
-func newActionHandler(panel userActions, store actionStore, cfg *config.Provider, logger *logrus.Logger) telegram.ActionHandler {
+func newActionHandler(panel userActions, store actionStore, cfg *config.Provider, logger *logrus.Logger, bans *linkedban.Service) telegram.ActionHandler {
 	return func(ctx context.Context, a telegram.Action) error {
 		switch a.Name {
 		case "drop":
 			return panel.DropConnections(ctx, []int64{a.UserID})
 
-		case "disable":
-			if err := panel.DisableUser(ctx, a.UserID); err != nil && !api.IsAlreadyDisabled(err) {
+		case "disable", "disable_temp":
+			current := cfg.Load()
+			var duration time.Duration
+			if a.Name == "disable_temp" {
+				minutes := buttonMinutes(a, current.AutoDisableDuration)
+				if minutes <= 0 {
+					return fmt.Errorf(i18n.T("error.action.disable_duration"), telegram.ErrStaleAction)
+				}
+				duration = time.Duration(minutes) * time.Minute
+			}
+			if bans != nil && current.LinkedSubscriptions && len(current.LinkedSubscriptionSuffixes) > 0 {
+				unlock, err := bans.Lock(ctx)
+				if err != nil {
+					return err
+				}
+				defer unlock()
+				_, err = bans.Disable(ctx, a.UserID, current.LinkedSubscriptionSuffixes, duration, false)
 				return err
 			}
-			return store.RemoveRestoreTimer(ctx, a.UserID)
-
-		case "disable_temp":
-			minutes := buttonMinutes(a, cfg.Load().AutoDisableDuration)
-			if minutes <= 0 {
-				return fmt.Errorf(i18n.T("error.action.disable_duration"), telegram.ErrStaleAction)
+			if duration == 0 {
+				if err := panel.DisableUser(ctx, a.UserID); err != nil && !api.IsAlreadyDisabled(err) {
+					return err
+				}
+				return store.RemoveRestoreTimer(ctx, a.UserID)
 			}
 			disabledNow := true
 			if err := panel.DisableUser(ctx, a.UserID); err != nil {
@@ -59,7 +74,7 @@ func newActionHandler(panel userActions, store actionStore, cfg *config.Provider
 			}
 			storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionStoreTimeout)
 			defer cancel()
-			if err := store.SetRestoreTimer(storeCtx, a.UserID, time.Duration(minutes)*time.Minute); err != nil {
+			if err := store.SetRestoreTimer(storeCtx, a.UserID, duration); err != nil {
 				logger.WithError(err).WithField("userID", a.UserID).Error(i18n.T("log.restore_timer_failed"))
 				if disabledNow && panel.EnableUser(storeCtx, a.UserID) == nil {
 					return fmt.Errorf(i18n.T("error.action.timer_rolled_back"), err)
@@ -69,6 +84,14 @@ func newActionHandler(panel userActions, store actionStore, cfg *config.Provider
 			return nil
 
 		case "enable":
+			if bans != nil {
+				unlock, err := bans.Lock(ctx)
+				if err != nil {
+					return err
+				}
+				defer unlock()
+				return bans.Enable(ctx, a.UserID, true)
+			}
 			if err := panel.EnableUser(ctx, a.UserID); err != nil && !api.IsAlreadyEnabled(err) {
 				return err
 			}

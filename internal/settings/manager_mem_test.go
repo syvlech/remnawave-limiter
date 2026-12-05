@@ -89,6 +89,50 @@ func TestManagerMem_ValueEqualToEnvRemovesOverride(t *testing.T) {
 	}
 }
 
+func TestManagerMem_LinkedSubscriptionSettings(t *testing.T) {
+	const toggle = "LINKED_SUBSCRIPTIONS"
+	const suffixes = "LINKED_SUBSCRIPTION_SUFFIXES"
+	t.Setenv(toggle, "true")
+	t.Setenv(suffixes, "_addsub")
+	mgr, store, provider := newMemManager(t, nil)
+	ctx := context.Background()
+
+	if display, err := mgr.Apply(ctx, suffixes, "_dopka, _pro"); err != nil || display != "_dopka,_pro" {
+		t.Fatalf("changed suffixes: %q, %v", display, err)
+	}
+	if got := config.Display(provider.Load(), suffixes); got != "_dopka,_pro" {
+		t.Fatalf("runtime suffixes: %q", got)
+	}
+	if display, err := mgr.Apply(ctx, toggle, "false"); err != nil || display != "false" || provider.Load().LinkedSubscriptions {
+		t.Fatalf("disable linked subscriptions: %q, %v", display, err)
+	}
+	if display, err := mgr.Apply(ctx, suffixes, ""); err != nil || display != "" {
+		t.Fatalf("clear suffixes: %q, %v", display, err)
+	}
+	reloaded, accepted, rejected, err := config.MergeSavedOverrides("", store.values)
+	if err != nil || len(accepted) != 2 || len(rejected) != 0 {
+		t.Fatalf("reload: accepted=%v rejected=%v err=%v", accepted, rejected, err)
+	}
+	if reloaded.LinkedSubscriptions || len(reloaded.LinkedSubscriptionSuffixes) != 0 {
+		t.Fatal("saved toggle and empty list did not take precedence over .env")
+	}
+	if display, err := mgr.Reset(ctx, suffixes); err != nil || display != "_addsub" {
+		t.Fatalf("reset suffixes: %q, %v", display, err)
+	}
+}
+
+func TestManagerMem_EmptySuffixesMatchEnv(t *testing.T) {
+	const key = "LINKED_SUBSCRIPTION_SUFFIXES"
+	t.Setenv(key, "")
+	mgr, store, _ := newMemManager(t, map[string]string{key: "_addsub"})
+	if _, err := mgr.Apply(context.Background(), key, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := store.values[key]; exists {
+		t.Fatal("empty list matching the .env value stored as an override")
+	}
+}
+
 func TestManagerMem_RejectsInvalidAndNonEditable(t *testing.T) {
 	mgr, store, provider := newMemManager(t, nil)
 	ctx := context.Background()

@@ -168,6 +168,37 @@ func TestSendManualAlert_SendsRichMessageWithButtonsAndThread(t *testing.T) {
 	assertBalancedHTML(t, html)
 }
 
+func TestManualBanAlertsShowLinkedSubscriptions(t *testing.T) {
+	b, fake := newTestBot(t, -100500, 7)
+	b.SetLinkedSubscriptionsLookup(func(_ context.Context, userID int64) ([]string, error) {
+		if userID != 99 {
+			t.Errorf("lookup for unexpected user %d", userID)
+		}
+		return []string{"test_123", "test_123_dopka"}, nil
+	})
+	ctx := context.Background()
+	const body = "<h3>alert</h3><p>details</p>"
+	if err := b.SendManualAlert(ctx, body, 99, 30, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SendSharedHWIDAlert(ctx, body, 99, 30, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.find("sendRichMessage")
+	if len(calls) != 2 {
+		t.Fatalf("got %d alerts, want 2", len(calls))
+	}
+	for _, call := range calls {
+		html := richHTML(t, call.fields)
+		for _, want := range []string{"<code>test_123</code>", "<code>test_123_dopka</code>", "Кнопки отключения применяются ко всей группе.", "disable:99", "disable_temp:99:30"} {
+			if !strings.Contains(html, want) {
+				t.Errorf("expected %q in alert %s", want, html)
+			}
+		}
+		assertBalancedHTML(t, html)
+	}
+}
+
 func TestSendRich_FallsBackToPlainText(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
 	fake.rejectRich = true

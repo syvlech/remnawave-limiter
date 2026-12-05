@@ -17,6 +17,7 @@ import (
 	"github.com/remnawave/limiter/internal/config"
 	"github.com/remnawave/limiter/internal/geoip"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/linkedban"
 	"github.com/remnawave/limiter/internal/telegram"
 	"github.com/remnawave/limiter/internal/webhook"
 )
@@ -92,6 +93,7 @@ type dependencies struct {
 	cache    store
 	bot      notifier
 	webhook  webhookSender
+	bans     *linkedban.Service
 }
 
 type Monitor struct {
@@ -105,6 +107,7 @@ type Monitor struct {
 	resolver     geoip.Resolver
 	ignoredNodes map[string]struct{}
 	ipWhitelist  *ipFilter
+	bans         *linkedban.Service
 
 	lastCheckUnix atomic.Int64
 
@@ -119,8 +122,8 @@ type Monitor struct {
 	restoreWG     sync.WaitGroup
 }
 
-func New(provider *config.Provider, apiClient *api.Client, c *cache.Cache, bot *telegram.Bot, wh *webhook.Client, resolver geoip.Resolver, logger *logrus.Logger) (*Monitor, error) {
-	var deps dependencies
+func New(provider *config.Provider, apiClient *api.Client, c *cache.Cache, bot *telegram.Bot, wh *webhook.Client, resolver geoip.Resolver, logger *logrus.Logger, bans *linkedban.Service) (*Monitor, error) {
+	deps := dependencies{bans: bans}
 	if apiClient != nil {
 		deps.api = apiClient
 		deps.evidence = apiClient
@@ -163,6 +166,7 @@ func newMonitor(provider *config.Provider, deps dependencies, resolver geoip.Res
 
 	return &Monitor{
 		cfg:           provider,
+		bans:          deps.bans,
 		api:           deps.api,
 		cache:         deps.cache,
 		bot:           deps.bot,
@@ -711,6 +715,24 @@ func (m *Monitor) handleManualAction(ctx context.Context, cfg *config.Config, us
 }
 
 func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user *api.CachedUser, ips []api.ActiveIP, limit int, violationCount int64, subnetGroups, asnGroups int) {
+	if m.bans != nil && cfg.LinkedSubscriptions && len(cfg.LinkedSubscriptionSuffixes) > 0 {
+		result, err := m.disableLinkedSubscriptions(ctx, cfg, user.UserID)
+		if !result.Applied {
+			if err == nil {
+				m.extendCooldown(ctx, cfg, user.UserID)
+				return
+			}
+			m.notifyDisableFailure(ctx, user.UserID, err)
+			return
+		}
+		if err != nil {
+			m.logger.WithError(err).WithField("userID", user.UserID).Warn(i18n.T("log.linked_disable_partial"))
+		}
+		m.extendCooldown(ctx, cfg, user.UserID)
+		m.sendAutoAlert(ctx, cfg, user, ips, limit, cfg.AutoDisableDuration, violationCount, subnetGroups, asnGroups, result)
+		return
+	}
+
 	err := m.api.DisableUser(ctx, user.UserID)
 	if api.IsAlreadyDisabled(err) {
 		m.logger.WithField("userID", user.UserID).Info(i18n.T("log.user_already_disabled"))
@@ -718,12 +740,7 @@ func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user
 		return
 	}
 	if err != nil {
-		m.logger.WithError(err).WithField("userID", user.UserID).Error(i18n.T("log.user_disable_failed"))
-		if ctx.Err() == nil {
-			if sendErr := m.bot.SendMessage(ctx, fmt.Sprintf(i18n.T("auto.disable_failed"), user.UserID)); sendErr != nil {
-				m.logger.WithError(sendErr).Error(i18n.T("log.auto_alert_failed"))
-			}
-		}
+		m.notifyDisableFailure(ctx, user.UserID, err)
 		return
 	}
 	m.extendCooldown(ctx, cfg, user.UserID)
@@ -745,8 +762,31 @@ func (m *Monitor) handleAutoAction(ctx context.Context, cfg *config.Config, user
 			Error(i18n.T("log.restore_old_timer"))
 	}
 
+	m.sendAutoAlert(ctx, cfg, user, ips, limit, disabledFor, violationCount, subnetGroups, asnGroups, linkedban.BanResult{})
+}
+
+func (m *Monitor) disableLinkedSubscriptions(ctx context.Context, cfg *config.Config, userID int64) (linkedban.BanResult, error) {
+	unlock, err := m.bans.Lock(ctx)
+	if err != nil {
+		return linkedban.BanResult{}, err
+	}
+	defer unlock()
+	return m.bans.Disable(ctx, userID, cfg.LinkedSubscriptionSuffixes, time.Duration(cfg.AutoDisableDuration)*time.Minute, true)
+}
+
+func (m *Monitor) notifyDisableFailure(ctx context.Context, userID int64, err error) {
+	m.logger.WithError(err).WithField("userID", userID).Error(i18n.T("log.user_disable_failed"))
+	if ctx.Err() == nil {
+		if sendErr := m.bot.SendMessage(ctx, fmt.Sprintf(i18n.T("auto.disable_failed"), userID)); sendErr != nil {
+			m.logger.WithError(sendErr).Error(i18n.T("log.auto_alert_failed"))
+		}
+	}
+}
+
+func (m *Monitor) sendAutoAlert(ctx context.Context, cfg *config.Config, user *api.CachedUser, ips []api.ActiveIP, limit, disabledFor int, violationCount int64, subnetGroups, asnGroups int, result linkedban.BanResult) {
 	ev := m.collectEvidence(ctx, user.UserID, ips)
 	text := telegram.FormatAutoAlert(user, ips, limit, disabledFor, violationCount, m.location, subnetGroups, cfg.SubnetGrouping, asnGroups, cfg.ASNGrouping, ev)
+	text = telegram.WithLinkedBanResult(text, result.RelatedUsernames, result.Partial)
 	if err := m.bot.SendAutoAlert(ctx, text, user.UserID); err != nil {
 		m.logger.WithError(err).WithField("userID", user.UserID).Error(i18n.T("log.auto_alert_failed"))
 	}
@@ -956,6 +996,14 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 		return
 	}
 
+	if m.bans != nil {
+		unlock, err := m.bans.Lock(ctx)
+		if err != nil {
+			m.releaseRestore(ctx, member, lease)
+			return
+		}
+		defer unlock()
+	}
 	held, err := m.cache.RestoreLeaseHeld(ctx, member, lease)
 	if err != nil {
 		m.logger.WithError(err).WithField("userID", userID).Error(i18n.T("log.restore_expired_failed"))
@@ -965,7 +1013,12 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 		return
 	}
 
-	if err := m.api.EnableUser(ctx, userID); err != nil && !api.IsAlreadyEnabled(err) {
+	if m.bans != nil {
+		err = m.bans.Enable(ctx, userID, false)
+	} else {
+		err = m.api.EnableUser(ctx, userID)
+	}
+	if err != nil && !api.IsAlreadyEnabled(err) {
 		if ctx.Err() != nil {
 			m.releaseRestore(ctx, member, lease)
 			return

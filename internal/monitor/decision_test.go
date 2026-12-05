@@ -371,7 +371,7 @@ func TestGetUser_CacheWriteFailureIsNotFatal(t *testing.T) {
 func TestNew_NilDependenciesStayNilInterfaces(t *testing.T) {
 	provider := config.NewProvider(testConfig())
 
-	m, err := New(provider, nil, nil, nil, nil, nil, quietLogger())
+	m, err := New(provider, nil, nil, nil, nil, nil, quietLogger(), nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestNew_NilDependenciesStayNilInterfaces(t *testing.T) {
 		t.Errorf("без клиента панели признаки не собираются: %+v", ev)
 	}
 
-	withAPI, err := New(provider, api.NewClient("http://127.0.0.1:1", "token"), nil, nil, nil, geoip.NopResolver{}, quietLogger())
+	withAPI, err := New(provider, api.NewClient("http://127.0.0.1:1", "token"), nil, nil, nil, geoip.NopResolver{}, quietLogger(), nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -400,13 +400,13 @@ func TestNew_NilDependenciesStayNilInterfaces(t *testing.T) {
 func TestNew_RejectsBadTimezoneAndWhitelist(t *testing.T) {
 	badTZ := testConfig()
 	badTZ.Timezone = "Mars/Olympus"
-	if _, err := New(config.NewProvider(badTZ), nil, nil, nil, nil, nil, quietLogger()); err == nil {
+	if _, err := New(config.NewProvider(badTZ), nil, nil, nil, nil, nil, quietLogger(), nil); err == nil {
 		t.Error("неизвестный часовой пояс должен давать ошибку")
 	}
 
 	badIP := testConfig()
 	badIP.IPWhitelist = []string{"10.0.0.0/99"}
-	if _, err := New(config.NewProvider(badIP), nil, nil, nil, nil, nil, quietLogger()); err == nil {
+	if _, err := New(config.NewProvider(badIP), nil, nil, nil, nil, nil, quietLogger(), nil); err == nil {
 		t.Error("неверный IP_WHITELIST должен давать ошибку")
 	}
 }

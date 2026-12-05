@@ -14,6 +14,7 @@ func clearEnv() {
 		"CHECK_INTERVAL", "ACTIVE_IP_WINDOW", "TOLERANCE", "TOLERANCE_MULTIPLIER", "COOLDOWN",
 		"USER_CACHE_TTL", "DEFAULT_DEVICE_LIMIT",
 		"ACTION_MODE", "AUTO_DISABLE_DURATION", "IGNORE_DURATION",
+		"LINKED_SUBSCRIPTIONS", "LINKED_SUBSCRIPTION_SUFFIXES",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_THREAD_ID", "TELEGRAM_ADMIN_IDS",
 		"TELEGRAM_PROXY",
 		"WHITELIST_USER_IDS",
@@ -50,6 +51,27 @@ func setRequiredEnv() {
 	os.Setenv("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF")
 	os.Setenv("TELEGRAM_CHAT_ID", "-1001234567890")
 	os.Setenv("TELEGRAM_ADMIN_IDS", "111,222")
+}
+
+func TestLoadConfig_LinkedSubscriptions(t *testing.T) {
+	clearEnv()
+	setRequiredEnv()
+	cfg, err := LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LinkedSubscriptions || len(cfg.LinkedSubscriptionSuffixes) != 0 {
+		t.Fatal("linked subscriptions should be disabled by default")
+	}
+	t.Setenv("LINKED_SUBSCRIPTIONS", "true")
+	t.Setenv("LINKED_SUBSCRIPTION_SUFFIXES", "_addsub, _pro, ,")
+	cfg, err = LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.LinkedSubscriptions || !reflect.DeepEqual(cfg.LinkedSubscriptionSuffixes, []string{"_addsub", "_pro"}) {
+		t.Fatalf("unexpected linked subscription settings: %t %v", cfg.LinkedSubscriptions, cfg.LinkedSubscriptionSuffixes)
+	}
 }
 
 func TestLoadConfig_Defaults(t *testing.T) {

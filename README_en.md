@@ -384,7 +384,9 @@ The duration of "Disable for N min" and "Ignore for N min" is stored in the butt
 
 ### Linked subscriptions
 
-Set `LINKED_SUBSCRIPTIONS=true` and `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro` in `.env` and restart the limiter. Banning any of `tg_12345678`, `tg_12345678_addsub`, or `tg_12345678_pro` disables the active accounts in that group. This applies to automatic bans and Telegram actions. The timer or the "Enable subscription" button restores accounts recorded for the ban. Device limits are checked per account.
+Both settings are available under `/settings` → “Actions”. Changes apply immediately and are saved in Redis. In a group chat, reply to the settings message with the suffix list.
+
+To configure the defaults, set `LINKED_SUBSCRIPTIONS=true` and `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro` in `.env` and restart the limiter. Banning any of `tg_12345678`, `tg_12345678_addsub`, or `tg_12345678_pro` disables the active accounts in that group. This applies to automatic bans and Telegram actions. The timer or the "Enable subscription" button restores accounts recorded for the ban. Device limits are checked per account.
 
 ### Automatic mode (`ACTION_MODE=auto`)
 

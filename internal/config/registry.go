@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,6 +17,7 @@ const (
 	KindFloat
 	KindBool
 	KindEnum
+	KindSuffixList
 )
 
 type Field struct {
@@ -36,6 +39,8 @@ var registry = []Field{
 	{Key: "VIOLATION_THRESHOLD", TitleKey: "setting.VIOLATION_THRESHOLD", Kind: KindInt},
 	{Key: "VIOLATION_THRESHOLD_WINDOW", TitleKey: "setting.VIOLATION_THRESHOLD_WINDOW", Kind: KindInt},
 	{Key: "AUTO_DISABLE_DURATION", TitleKey: "setting.AUTO_DISABLE_DURATION", Kind: KindInt},
+	{Key: "LINKED_SUBSCRIPTIONS", TitleKey: "setting.LINKED_SUBSCRIPTIONS", Kind: KindBool, Allowed: []string{"true", "false"}},
+	{Key: "LINKED_SUBSCRIPTION_SUFFIXES", TitleKey: "setting.LINKED_SUBSCRIPTION_SUFFIXES", Kind: KindSuffixList},
 	{Key: "IGNORE_DURATION", TitleKey: "setting.IGNORE_DURATION", Kind: KindInt},
 	{Key: "AUTO_NOTIFY_SOFT", TitleKey: "setting.AUTO_NOTIFY_SOFT", Kind: KindBool, Allowed: []string{"true", "false"}},
 	{Key: "SUBNET_GROUPING", TitleKey: "setting.SUBNET_GROUPING", Kind: KindBool, Allowed: []string{"true", "false"}},
@@ -74,6 +79,8 @@ func IsEditable(key string) bool {
 	return ok
 }
 
+var usernameSuffix = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
 func ValidateRaw(key, raw string) error {
 	f, ok := FieldByKey(key)
 	if !ok {
@@ -96,6 +103,16 @@ func ValidateRaw(key, raw string) error {
 			}
 		}
 		return fmt.Errorf(i18n.T("error.config.expect_one_of"), f.Allowed, raw)
+	case KindSuffixList:
+		suffixes := parseList(raw)
+		if raw != "" && len(suffixes) == 0 {
+			return errors.New(i18n.T("error.config.expect_suffixes"))
+		}
+		for _, suffix := range suffixes {
+			if !usernameSuffix.MatchString(suffix) {
+				return errors.New(i18n.T("error.config.expect_suffixes"))
+			}
+		}
 	}
 	return nil
 }
@@ -124,6 +141,10 @@ func Display(cfg *Config, key string) string {
 		return strconv.Itoa(cfg.ViolationThresholdWindow)
 	case "AUTO_DISABLE_DURATION":
 		return strconv.Itoa(cfg.AutoDisableDuration)
+	case "LINKED_SUBSCRIPTIONS":
+		return strconv.FormatBool(cfg.LinkedSubscriptions)
+	case "LINKED_SUBSCRIPTION_SUFFIXES":
+		return strings.Join(cfg.LinkedSubscriptionSuffixes, ",")
 	case "IGNORE_DURATION":
 		return strconv.Itoa(cfg.IgnoreDuration)
 	case "AUTO_NOTIFY_SOFT":

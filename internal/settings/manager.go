@@ -49,6 +49,8 @@ func mapKind(k config.Kind) telegram.SettingKind {
 		return telegram.SettingBool
 	case config.KindEnum:
 		return telegram.SettingEnum
+	case config.KindSuffixList:
+		return telegram.SettingList
 	default:
 		return telegram.SettingInt
 	}
@@ -111,15 +113,13 @@ func (m *Manager) Apply(ctx context.Context, key, raw string) (string, error) {
 		return "", err
 	}
 
-	if base := m.envValue(key, merged); base != "" {
-		if config.Display(newCfg, key) == base {
-			if err := m.cache.DeleteConfigOverride(ctx, key); err != nil {
-				return "", fmt.Errorf(i18n.T("error.settings.redis_delete"), err)
-			}
-			delete(m.overrides, key)
-			m.provider.Store(newCfg)
-			return config.Display(newCfg, key), nil
+	if base, ok := m.envValue(key, merged); ok && config.Display(newCfg, key) == base {
+		if err := m.cache.DeleteConfigOverride(ctx, key); err != nil {
+			return "", fmt.Errorf(i18n.T("error.settings.redis_delete"), err)
 		}
+		delete(m.overrides, key)
+		m.provider.Store(newCfg)
+		return base, nil
 	}
 
 	if err := m.cache.SetConfigOverride(ctx, key, raw); err != nil {
@@ -131,7 +131,7 @@ func (m *Manager) Apply(ctx context.Context, key, raw string) (string, error) {
 	return config.Display(newCfg, key), nil
 }
 
-func (m *Manager) envValue(key string, merged map[string]string) string {
+func (m *Manager) envValue(key string, merged map[string]string) (string, bool) {
 	base := make(map[string]string, len(merged))
 	for k, v := range merged {
 		if k == key {
@@ -141,9 +141,9 @@ func (m *Manager) envValue(key string, merged map[string]string) string {
 	}
 	baseCfg, err := config.LoadConfigWithOverrides(m.envPath, base)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return config.Display(baseCfg, key)
+	return config.Display(baseCfg, key), true
 }
 
 func (m *Manager) Reset(ctx context.Context, key string) (string, error) {

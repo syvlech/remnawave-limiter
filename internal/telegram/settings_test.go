@@ -346,6 +346,8 @@ func TestSettingsScreens_CallbackDataFitsLimit(t *testing.T) {
 				continue
 			}
 			it.Display = f.Allowed[0]
+		case config.KindSuffixList:
+			it.Kind, it.Display = SettingList, "_addsub"
 		default:
 			t.Fatalf("%s: неизвестный тип настройки %v", f.Key, f.Kind)
 		}
@@ -474,6 +476,50 @@ func TestPendingInput_GroupAcceptsOnlyNumbers(t *testing.T) {
 	}
 	if n := len(fake.find("deleteMessage")); n != 1 {
 		t.Errorf("введённое значение должно удаляться, deleteMessage вызван %d раз", n)
+	}
+}
+
+func TestLinkedSettings_GroupReplyAndClearList(t *testing.T) {
+	const suffixes = "LINKED_SUBSCRIPTION_SUFFIXES"
+	const toggle = "LINKED_SUBSCRIPTIONS"
+	b, fake, fs := newSettingsBot(t)
+	fs.items = append(fs.items,
+		SettingItem{Key: suffixes, Title: "Суффиксы допподписок", Kind: SettingList, Display: "_addsub"},
+		SettingItem{Key: toggle, Title: "Групповой бан подписок", Kind: SettingBool, Display: "false"},
+	)
+	ctx := context.Background()
+	chat := models.Chat{ID: -100500, Type: models.ChatTypeSupergroup}
+	inGroup := func(data string) *models.Update {
+		u := callbackUpdate(42, data)
+		u.CallbackQuery.Message.Message.Chat = chat
+		return u
+	}
+	b.handleUpdate(ctx, nil, inGroup("cfg:sec:actions"))
+	if html := lastEditHTML(t, fake); !strings.Contains(html, "cfg:toggle:"+toggle) || !strings.Contains(html, "cfg:edit:"+suffixes) {
+		t.Fatalf("linked settings are missing from Actions: %s", html)
+	}
+	b.handleUpdate(ctx, nil, inGroup("cfg:toggle:"+toggle))
+	if len(fs.applied) != 1 || fs.applied[0] != toggle+"=true" {
+		t.Fatalf("toggle was not applied: %v", fs.applied)
+	}
+	edit := inGroup("cfg:edit:" + suffixes)
+	b.handleUpdate(ctx, nil, edit)
+	if !strings.Contains(lastEditHTML(t, fake), "В группе ответьте на это сообщение") {
+		t.Fatal("list input instructions are missing")
+	}
+	b.handleUpdate(ctx, nil, chatMessage(chat.ID, chat.Type, "_ignored", 10))
+	if len(fs.applied) != 1 || len(fake.find("deleteMessage")) != 0 {
+		t.Fatal("an unrelated group message was used as the new list")
+	}
+	reply := chatMessage(chat.ID, chat.Type, "_addsub,_dopka", 11)
+	reply.Message.ReplyToMessage = edit.CallbackQuery.Message.Message
+	b.handleUpdate(ctx, nil, reply)
+	if len(fs.applied) != 2 || fs.applied[1] != suffixes+"=_addsub,_dopka" {
+		t.Fatalf("replied list was not applied: %v", fs.applied)
+	}
+	b.handleUpdate(ctx, nil, inGroup("cfg:set:"+suffixes+":"))
+	if len(fs.applied) != 3 || fs.applied[2] != suffixes+"=" {
+		t.Fatalf("list was not cleared: %v", fs.applied)
 	}
 }
 

@@ -384,7 +384,9 @@ limiter 每 5 分钟发出一次请求，从面板获取最新的 HWID 设备（
 
 ### 关联订阅
 
-在 `.env` 中设置 `LINKED_SUBSCRIPTIONS=true` 和 `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro`，然后重启 limiter。停用 `tg_12345678`、`tg_12345678_addsub` 或 `tg_12345678_pro` 中的任意订阅，都会停用同组中的活跃账号。自动与 Telegram 手动停用均适用。定时恢复或“启用订阅”按钮会恢复此次停用所记录的账号。设备限额仍按账号单独检查。
+这两个选项均可在 `/settings` →「处理方式」中修改。更改会立即生效并保存到 Redis。在群聊中，请回复设置消息来输入后缀列表。
+
+若要配置默认值，请在 `.env` 中设置 `LINKED_SUBSCRIPTIONS=true` 和 `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro`，然后重启 limiter。停用 `tg_12345678`、`tg_12345678_addsub` 或 `tg_12345678_pro` 中的任意订阅，都会停用同组中的活跃账号。自动与 Telegram 手动停用均适用。定时恢复或“启用订阅”按钮会恢复此次停用所记录的账号。设备限额仍按账号单独检查。
 
 ### 自动模式（`ACTION_MODE=auto`）
 

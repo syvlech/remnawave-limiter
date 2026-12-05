@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/remnawave/limiter/internal/api"
+	"github.com/remnawave/limiter/internal/config"
 )
 
 const storeTimeout = 10 * time.Second
@@ -26,6 +27,8 @@ type store interface {
 	ForgetLinkedBan(ctx context.Context, anchor int64, userIDs []int64) error
 	SetRestoreTimer(context.Context, int64, time.Duration) error
 	RemoveRestoreTimer(context.Context, int64) error
+	StartLinkedBan(ctx context.Context, anchor, userID int64, duration time.Duration) error
+	RemoveLinkedRestoreTimer(context.Context, int64) error
 }
 
 type Service struct {
@@ -38,6 +41,7 @@ type BanResult struct {
 	Applied          bool
 	RelatedUsernames []string
 	Partial          bool
+	RestoreAnchor    int64
 }
 
 func New(panel panel, store store) *Service {
@@ -64,7 +68,11 @@ func baseName(username string, suffixes []string) string {
 	return strings.TrimSuffix(username, longest)
 }
 
-func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, suffixes []string) ([]*api.UserData, error) {
+func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, cfg *config.Config) ([]*api.UserData, error) {
+	if cfg.LinkedSubscriptionsMatchTelegramID && (user.TelegramID == nil || *user.TelegramID <= 0) {
+		return nil, nil
+	}
+	suffixes := cfg.LinkedSubscriptionSuffixes
 	base := baseName(user.Username, suffixes)
 	names := make(map[string]bool, len(suffixes)+1)
 	var users []*api.UserData
@@ -86,6 +94,7 @@ func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, suffixes
 			errs = append(errs, err)
 		case found.ID <= 0 || found.Username != name:
 			errs = append(errs, fmt.Errorf("invalid linked user response for %q", name))
+		case cfg.LinkedSubscriptionsMatchTelegramID && (found.TelegramID == nil || *found.TelegramID != *user.TelegramID):
 		case found.ID != user.ID:
 			users = append(users, found)
 		}
@@ -112,18 +121,18 @@ func usernames(users []*api.UserData) []string {
 	return names
 }
 
-func (s *Service) RelatedUsernames(ctx context.Context, userID int64, suffixes []string) ([]string, error) {
+func (s *Service) RelatedUsernames(ctx context.Context, userID int64, cfg *config.Config) ([]string, error) {
 	user, err := s.getUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	related, err := s.relatedUsers(ctx, user, suffixes)
+	related, err := s.relatedUsers(ctx, user, cfg)
 	return usernames(related), err
 }
 
 // Disable uses one timer for the group and records the accounts it needs to
 // restore. Callers hold the lock until the panel and Redis operations finish.
-func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, duration time.Duration, automatic bool) (BanResult, error) {
+func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config, duration time.Duration, automatic bool) (BanResult, error) {
 	user, err := s.getUser(ctx, userID)
 	if err != nil {
 		return BanResult{}, err
@@ -132,7 +141,7 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 		return BanResult{}, nil
 	}
 
-	related, lookupErr := s.relatedUsers(ctx, user, suffixes)
+	related, lookupErr := s.relatedUsers(ctx, user, cfg)
 	owner, err := s.store.LinkedBanAnchor(ctx, userID)
 	if err != nil {
 		return BanResult{}, err
@@ -164,6 +173,19 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 	if anchor == 0 {
 		anchor = userID
 	}
+	linked := owner != 0 || anchor != userID || len(peers) > 0
+	if linked && cfg.LinkedSubscriptionsMatchTelegramID {
+		matches, err := s.groupMatchesTelegramID(ctx, anchor, user, related)
+		if err != nil {
+			return BanResult{}, err
+		}
+		if !matches {
+			// Keep the previous group's deadline and give this account its own ban.
+			linked = false
+			partial = len(related) > 0
+			peers = nil
+		}
+	}
 
 	disableErr := s.panel.DisableUser(ctx, userID)
 	alreadyDisabled := api.IsAlreadyDisabled(disableErr)
@@ -176,20 +198,8 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
-	trackSource := owner == 0 && (anchor != userID || len(peers) > 0)
-	if trackSource {
-		if err := s.store.TrackLinkedBan(storeCtx, anchor, userID); err != nil {
-			return BanResult{}, errors.Join(err, s.rollback(ctx, userID, alreadyDisabled))
-		}
-	}
-	if err := s.setTimer(storeCtx, anchor, duration); err != nil {
-		rollbackErr := s.rollback(ctx, userID, alreadyDisabled)
-		if trackSource && rollbackErr == nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
-			defer cancel()
-			rollbackErr = s.store.ForgetLinkedBan(cleanupCtx, anchor, []int64{userID})
-		}
-		return BanResult{}, errors.Join(err, rollbackErr)
+	if err := s.setTimer(storeCtx, anchor, userID, duration, linked); err != nil {
+		return BanResult{}, errors.Join(err, s.rollback(ctx, userID, alreadyDisabled))
 	}
 
 	errs := []error{lookupErr}
@@ -199,14 +209,41 @@ func (s *Service) Disable(ctx context.Context, userID int64, suffixes []string, 
 		}
 	}
 	err = errors.Join(errs...)
-	return BanResult{Applied: true, RelatedUsernames: usernames(related), Partial: partial || err != nil}, err
+	result := BanResult{Applied: true, RelatedUsernames: usernames(related), Partial: partial || err != nil}
+	if linked {
+		result.RestoreAnchor = anchor
+	}
+	return result, err
 }
 
-func (s *Service) setTimer(ctx context.Context, anchor int64, duration time.Duration) error {
-	if duration > 0 {
-		return s.store.SetRestoreTimer(ctx, anchor, duration)
+func (s *Service) groupMatchesTelegramID(ctx context.Context, anchor int64, user *api.UserData, related []*api.UserData) (bool, error) {
+	if user.TelegramID == nil || *user.TelegramID <= 0 {
+		return false, nil
 	}
-	return s.store.RemoveRestoreTimer(ctx, anchor)
+	members, err := s.store.LinkedBanMembers(ctx, anchor)
+	if err != nil {
+		return false, err
+	}
+	verified := map[int64]bool{user.ID: true}
+	for _, peer := range related {
+		verified[peer.ID] = true
+	}
+	for _, id := range members {
+		if !verified[id] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s *Service) setTimer(ctx context.Context, anchor, userID int64, duration time.Duration, linked bool) error {
+	if linked {
+		return s.store.StartLinkedBan(ctx, anchor, userID, duration)
+	}
+	if duration > 0 {
+		return s.store.SetRestoreTimer(ctx, userID, duration)
+	}
+	return s.store.RemoveRestoreTimer(ctx, userID)
 }
 
 func (s *Service) rollback(ctx context.Context, userID int64, alreadyDisabled bool) error {
@@ -239,27 +276,13 @@ func (s *Service) disablePeer(ctx context.Context, anchor, id int64, tracked boo
 	return err
 }
 
-// Enable restores a previously recorded group, even after suffixes change.
-// Automatic restores already hold a lease on the anchor's timer.
-func (s *Service) Enable(ctx context.Context, userID int64, manual bool) error {
-	anchor, err := s.store.LinkedBanAnchor(ctx, userID)
-	if err != nil {
-		return err
-	}
-	switch {
-	case anchor == 0:
-		if err := s.panel.EnableUser(ctx, userID); err != nil && !api.IsAlreadyEnabled(err) {
-			return err
-		}
-		if manual {
-			return s.store.RemoveRestoreTimer(ctx, userID)
-		}
-		return nil
-	case !manual && userID != anchor:
-		// A timer left over from an older, individual ban cannot end a group ban.
-		return nil
-	}
+func (s *Service) GroupOf(ctx context.Context, userID int64) (int64, error) {
+	return s.store.LinkedBanAnchor(ctx, userID)
+}
 
+// RestoreGroup uses the anchor recorded in the timer or the alert, even when
+// the anchor account itself is now subject to an individual ban.
+func (s *Service) RestoreGroup(ctx context.Context, anchor int64, manual bool) error {
 	members, err := s.store.LinkedBanMembers(ctx, anchor)
 	if err != nil {
 		return err
@@ -286,18 +309,12 @@ func (s *Service) Enable(ctx context.Context, userID int64, manual bool) error {
 	storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	if manual {
-		// Clear stale individual timers before removing the ownership records.
-		for _, id := range members {
-			if id == anchor {
-				continue
-			}
-			if err := s.store.RemoveRestoreTimer(storeCtx, id); err != nil {
-				return err
-			}
-		}
-		if err := s.store.RemoveRestoreTimer(storeCtx, anchor); err != nil {
+		if err := s.store.RemoveLinkedRestoreTimer(storeCtx, anchor); err != nil {
 			return err
 		}
+	}
+	if len(members) == 0 {
+		return nil
 	}
 	return s.store.ForgetLinkedBan(storeCtx, anchor, members)
 }

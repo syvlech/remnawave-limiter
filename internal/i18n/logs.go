@@ -151,6 +151,8 @@ func init() {
 		"log.shared_hwid_user_failed":        "Не удалось получить данные пользователя для проверки HWID",
 		"log.shared_hwid_backlog":            "Новых устройств больше, чем разбирается за один опрос: они записаны в историю без алертов",
 		"log.shared_hwid_gave_up":            "Устройство так и не удалось проверить: оно записано в историю без алерта",
+
+		"log.linked_restore_migration_failed": "Не удалось перенести таймеры восстановления связанных подписок",
 	} {
 		translations["ru"][key] = value
 	}
@@ -304,6 +306,8 @@ func init() {
 		"log.shared_hwid_user_failed":        "Failed to fetch user data for the HWID check",
 		"log.shared_hwid_backlog":            "More new devices than one poll handles: they were recorded in the history without alerts",
 		"log.shared_hwid_gave_up":            "The device could not be checked for hours: it was recorded in the history without an alert",
+
+		"log.linked_restore_migration_failed": "Failed to migrate linked subscription restore timers",
 	} {
 		translations["en"][key] = value
 	}
@@ -457,6 +461,8 @@ func init() {
 		"log.shared_hwid_user_failed":        "获取用户数据以检查 HWID 失败",
 		"log.shared_hwid_backlog":            "新设备数量超过单次轮询的处理上限：已记入历史，不发送告警",
 		"log.shared_hwid_gave_up":            "该设备长时间无法完成检查：已记入历史，不发送告警",
+
+		"log.linked_restore_migration_failed": "迁移关联订阅恢复定时器失败",
 	} {
 		translations["zh"][key] = value
 	}

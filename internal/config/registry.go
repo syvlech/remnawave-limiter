@@ -41,6 +41,7 @@ var registry = []Field{
 	{Key: "AUTO_DISABLE_DURATION", TitleKey: "setting.AUTO_DISABLE_DURATION", Kind: KindInt},
 	{Key: "LINKED_SUBSCRIPTIONS", TitleKey: "setting.LINKED_SUBSCRIPTIONS", Kind: KindBool, Allowed: []string{"true", "false"}},
 	{Key: "LINKED_SUBSCRIPTION_SUFFIXES", TitleKey: "setting.LINKED_SUBSCRIPTION_SUFFIXES", Kind: KindSuffixList},
+	{Key: "LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID", TitleKey: "setting.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID", Kind: KindBool, Allowed: []string{"true", "false"}},
 	{Key: "IGNORE_DURATION", TitleKey: "setting.IGNORE_DURATION", Kind: KindInt},
 	{Key: "AUTO_NOTIFY_SOFT", TitleKey: "setting.AUTO_NOTIFY_SOFT", Kind: KindBool, Allowed: []string{"true", "false"}},
 	{Key: "SUBNET_GROUPING", TitleKey: "setting.SUBNET_GROUPING", Kind: KindBool, Allowed: []string{"true", "false"}},
@@ -145,6 +146,8 @@ func Display(cfg *Config, key string) string {
 		return strconv.FormatBool(cfg.LinkedSubscriptions)
 	case "LINKED_SUBSCRIPTION_SUFFIXES":
 		return strings.Join(cfg.LinkedSubscriptionSuffixes, ",")
+	case "LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID":
+		return strconv.FormatBool(cfg.LinkedSubscriptionsMatchTelegramID)
 	case "IGNORE_DURATION":
 		return strconv.Itoa(cfg.IgnoreDuration)
 	case "AUTO_NOTIFY_SOFT":

@@ -4,6 +4,9 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestCache_LinkedBanMembership(t *testing.T) {
@@ -33,5 +36,66 @@ func TestCache_LinkedBanMembership(t *testing.T) {
 	}
 	if members, err := c.LinkedBanMembers(ctx, 2); err != nil || len(members) != 0 {
 		t.Fatalf("members after restore = %v, err = %v", members, err)
+	}
+}
+
+func TestCache_IndividualBanDoesNotReplaceLinkedTimer(t *testing.T) {
+	c := setupTestCache(t)
+	ctx := context.Background()
+	const anchor = 11
+	if err := c.StartLinkedBan(ctx, anchor, anchor, time.Nanosecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.TrackLinkedBan(ctx, anchor, 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveRestoreTimer(ctx, anchor); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetRestoreTimer(ctx, anchor, -time.Second); err != nil {
+		t.Fatal(err)
+	}
+	members, err := c.LinkedBanMembers(ctx, anchor)
+	if err != nil || !slices.Equal(members, []int64{12}) {
+		t.Fatalf("members = %v, error: %v", members, err)
+	}
+	expired, lease, err := c.ClaimExpiredRestoreTimers(ctx)
+	slices.Sort(expired)
+	if err != nil || !slices.Equal(expired, []string{"11", "linked:11"}) {
+		t.Fatalf("timers = %v, error: %v", expired, err)
+	}
+	if err := c.CompleteRestore(ctx, "11", lease); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := c.RestoreLeaseHeld(ctx, "linked:11", lease); !held || err != nil {
+		t.Fatalf("completing individual timer changed group lease: %v, error: %v", held, err)
+	}
+}
+
+func TestCache_MigrateLegacyLinkedRestoreTimers(t *testing.T) {
+	c := setupTestCache(t)
+	ctx := context.Background()
+	due := float64(time.Now().Add(-time.Second).Unix())
+	if err := c.client.ZAdd(ctx, keyRestoreQ, redis.Z{Score: due, Member: "11"}, redis.Z{Score: due, Member: "12"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.client.HSet(ctx, keyLinkedBanAnchors, "11", "11", "12", "11").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.client.Set(ctx, prefixRestoreAttempts+"11", "2", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.MigrateLinkedRestoreTimers(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expired, _, err := c.ClaimExpiredRestoreTimers(ctx)
+	slices.Sort(expired)
+	if err != nil || !slices.Equal(expired, []string{"12", "linked:11"}) {
+		t.Fatalf("migrated timers = %v, error: %v", expired, err)
+	}
+	if attempts, err := c.client.Get(ctx, prefixRestoreAttempts+"linked:11").Int(); err != nil || attempts != 2 {
+		t.Fatalf("migrated attempts = %d, error: %v", attempts, err)
 	}
 }

@@ -328,8 +328,10 @@ func actionResultText(action string) string {
 		return i18n.T("action.ignore")
 	case "ignore_temp":
 		return i18n.T("action.ignore_temp")
-	case "enable":
+	case "enable", "enable_single":
 		return i18n.T("action.enable")
+	case "enable_linked":
+		return i18n.T("action.enable_linked")
 	case ActionTrafficRestore:
 		return i18n.T("action.traffic_restore")
 	}

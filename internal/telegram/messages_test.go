@@ -34,7 +34,7 @@ func TestWithLinkedBanResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := WithLinkedBanResult(body, []string{"test_123", "test<&"}, tc.partial)
-			for _, want := range []string{tc.want, "<code>test_123</code>", "<code>test&lt;&amp;</code>", "Включить подписку"} {
+			for _, want := range []string{tc.want, "<code>test_123</code>", "<code>test&lt;&amp;</code>", "Кнопка восстановления"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("expected %q in %s", want, got)
 				}

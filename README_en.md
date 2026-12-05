@@ -146,6 +146,7 @@ All settings via `.env` or environment variables.
 | `AUTO_DISABLE_DURATION` | `15` | Temporary disable duration (min). 0 = permanent. In `manual` adds a button, in `auto` sets auto-restore time |
 | `LINKED_SUBSCRIPTIONS` | `false` | Apply limiter bans to subscriptions that share a base username |
 | `LINKED_SUBSCRIPTION_SUFFIXES` | — | Comma-separated username suffixes, e.g. `_addsub,_pro` |
+| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | Require matching Telegram IDs when discovering linked subscriptions |
 | `AUTO_NOTIFY_SOFT` | `false` | `auto` only. Excess **within tolerance** (`limit < devices <= limit+TOLERANCE`) triggers an informational alert with no ban. Ban only above `limit+TOLERANCE`. The tolerance here is the full one: `TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
 | `WEBHOOK_URL` | — | URL for webhooks on violations (POST JSON). Empty = disabled |
 | `WEBHOOK_SECRET` | — | Webhook secret for the HMAC-SHA256 signatures `X-Signature` (body) and `X-Signature-V2` (`<X-Timestamp>.<body>`). See [Webhook](#webhook) (optional) |
@@ -384,9 +385,11 @@ The duration of "Disable for N min" and "Ignore for N min" is stored in the butt
 
 ### Linked subscriptions
 
-Both settings are available under `/settings` → “Actions”. Changes apply immediately and are saved in Redis. In a group chat, reply to the settings message with the suffix list.
+The settings are available under `/settings` → “Actions”. Changes apply immediately and are saved in Redis. In a group chat, reply to the settings message with the suffix list.
 
-To configure the defaults, set `LINKED_SUBSCRIPTIONS=true` and `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro` in `.env` and restart the limiter. Banning any of `tg_12345678`, `tg_12345678_addsub`, or `tg_12345678_pro` disables the active accounts in that group. This applies to automatic bans and Telegram actions. The timer or the "Enable subscription" button restores accounts recorded for the ban. Device limits are checked per account.
+“Match Telegram ID” also requires the same positive `telegramId` on both accounts. Turning grouping off makes new bans individual. Existing group timers keep running, and an individual ban changes the restore behavior of its own account.
+
+To configure the defaults, set `LINKED_SUBSCRIPTIONS=true` and `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro` in `.env` and restart the limiter. Banning any of `tg_12345678`, `tg_12345678_addsub`, or `tg_12345678_pro` disables the active accounts in that group. This applies to automatic bans and Telegram actions. The timer or the "Enable group" button restores accounts recorded for the ban. Device limits are checked per account.
 
 ### Automatic mode (`ACTION_MODE=auto`)
 

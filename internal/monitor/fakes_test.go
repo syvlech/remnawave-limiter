@@ -353,22 +353,24 @@ func (s *fakeStore) RescheduleRestore(ctx context.Context, member string, lease 
 	return nil
 }
 
-func (s *fakeStore) IncrRestoreAttempts(_ context.Context, userID int64) (int64, error) {
+func (s *fakeStore) IncrRestoreAttempts(_ context.Context, member string) (int64, error) {
 	if err := s.enter("IncrRestoreAttempts"); err != nil {
 		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	userID, _, _ := cache.ParseRestoreTarget(member)
 	s.attempts[userID]++
 	return s.attempts[userID], nil
 }
 
-func (s *fakeStore) ResetRestoreAttempts(_ context.Context, userID int64) error {
+func (s *fakeStore) ResetRestoreAttempts(_ context.Context, member string) error {
 	if err := s.enter("ResetRestoreAttempts"); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	userID, _, _ := cache.ParseRestoreTarget(member)
 	delete(s.attempts, userID)
 	return nil
 }
@@ -400,7 +402,7 @@ func (b *fakeBot) SendManualAlert(_ context.Context, text string, userID int64, 
 	return nil
 }
 
-func (b *fakeBot) SendAutoAlert(_ context.Context, text string, userID int64) error {
+func (b *fakeBot) SendAutoAlert(_ context.Context, text string, userID, _ int64) error {
 	if err := b.enter("SendAutoAlert"); err != nil {
 		return err
 	}

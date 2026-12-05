@@ -12,8 +12,8 @@ var translations = map[string]map[string]string{
 		"alert.user":           "👤 Пользователь",
 		"alert.linked.title":   "🔗 Связанные подписки",
 		"alert.linked.manual":  "Кнопки отключения применяются ко всей группе.",
-		"alert.linked.auto":    "Активные подписки группы отключены. Кнопка «Включить подписку» восстановит аккаунты, отключённые этим баном.",
-		"alert.linked.partial": "Групповой бан применён частично. Кнопка «Включить подписку» восстановит аккаунты, отключённые этим баном.",
+		"alert.linked.auto":    "Активные подписки группы отключены. Кнопка восстановления включит аккаунты, отключённые этим баном.",
+		"alert.linked.partial": "Групповой бан применён частично. Кнопка восстановления включит аккаунты, отключённые этим баном.",
 		"alert.limit":          "📊 Лимит",
 		"alert.detected_ips":   "📡 Обнаружено",
 		"alert.asn_count":      "ASN",
@@ -51,6 +51,7 @@ var translations = map[string]map[string]string{
 		"action.ignore":          "🔇 Добавлен в whitelist",
 		"action.ignore_temp":     "🔇 Добавлен в whitelist временно",
 		"action.enable":          "🔓 Подписка включена",
+		"action.enable_linked":   "🔓 Отключённые подписки группы включены",
 		"action.traffic_restore": "📶 Лимит трафика возвращён",
 		"action.unknown":         "❓ Неизвестное действие",
 		"action.admin":           "админ",
@@ -61,6 +62,7 @@ var translations = map[string]map[string]string{
 		"button.ignore":          "🔇 Игнорировать",
 		"button.ignore_for":      "🔇 Игнорировать",
 		"button.enable":          "🔓 Включить подписку",
+		"button.enable_linked":   "🔓 Включить группу",
 		"button.traffic_restore": "📶 Вернуть трафик",
 		"button.stats":           "📊 Статистика",
 		"button.refresh":         "🔄 Обновить",
@@ -287,6 +289,9 @@ var translations = map[string]map[string]string{
 		"startup.maxmind_unavailable": "недоступна",
 		"startup.violation_threshold": "Порог нарушений",
 		"startup.sec":                 "с",
+
+		"setting.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID":      "Сверять Telegram ID",
+		"setting_hint.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID": "Связь действует, если у обеих подписок указан один и тот же Telegram ID.",
 	},
 	"en": {
 		"alert.manual.title":   "⚠️ Device limit exceeded",
@@ -336,6 +341,7 @@ var translations = map[string]map[string]string{
 		"action.ignore":          "🔇 Added to whitelist",
 		"action.ignore_temp":     "🔇 Added to whitelist temporarily",
 		"action.enable":          "🔓 Subscription enabled",
+		"action.enable_linked":   "🔓 Disabled subscriptions in the group enabled",
 		"action.traffic_restore": "📶 Traffic limit restored",
 		"action.unknown":         "❓ Unknown action",
 		"action.admin":           "admin",
@@ -346,6 +352,7 @@ var translations = map[string]map[string]string{
 		"button.ignore":          "🔇 Ignore",
 		"button.ignore_for":      "🔇 Ignore for",
 		"button.enable":          "🔓 Enable subscription",
+		"button.enable_linked":   "🔓 Enable group",
 		"button.traffic_restore": "📶 Restore traffic",
 		"button.stats":           "📊 Statistics",
 		"button.refresh":         "🔄 Refresh",
@@ -572,6 +579,9 @@ var translations = map[string]map[string]string{
 		"startup.maxmind_unavailable": "unavailable",
 		"startup.violation_threshold": "Violation threshold",
 		"startup.sec":                 "s",
+
+		"setting.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID":      "Match Telegram ID",
+		"setting_hint.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID": "Link accounts when both subscriptions have the same Telegram ID.",
 	},
 	"zh": {
 		"alert.manual.title":   "⚠️ 超出设备限额",
@@ -621,6 +631,7 @@ var translations = map[string]map[string]string{
 		"action.ignore":          "🔇 已加入白名单",
 		"action.ignore_temp":     "🔇 已临时加入白名单",
 		"action.enable":          "🔓 订阅已启用",
+		"action.enable_linked":   "🔓 组内停用的订阅已启用",
 		"action.traffic_restore": "📶 流量限制已恢复",
 		"action.unknown":         "❓ 未知操作",
 		"action.admin":           "管理员",
@@ -631,6 +642,7 @@ var translations = map[string]map[string]string{
 		"button.ignore":          "🔇 忽略",
 		"button.ignore_for":      "🔇 忽略",
 		"button.enable":          "🔓 启用订阅",
+		"button.enable_linked":   "🔓 启用订阅组",
 		"button.traffic_restore": "📶 恢复流量",
 		"button.stats":           "📊 统计",
 		"button.refresh":         "🔄 刷新",
@@ -857,6 +869,9 @@ var translations = map[string]map[string]string{
 		"startup.maxmind_unavailable": "不可用",
 		"startup.violation_threshold": "违规次数阈值",
 		"startup.sec":                 "秒",
+
+		"setting.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID":      "核对 Telegram ID",
+		"setting_hint.LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID": "仅关联填有相同 Telegram ID 的订阅。",
 	},
 }
 

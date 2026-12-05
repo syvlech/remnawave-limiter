@@ -92,8 +92,10 @@ func TestManagerMem_ValueEqualToEnvRemovesOverride(t *testing.T) {
 func TestManagerMem_LinkedSubscriptionSettings(t *testing.T) {
 	const toggle = "LINKED_SUBSCRIPTIONS"
 	const suffixes = "LINKED_SUBSCRIPTION_SUFFIXES"
+	const matchTelegramID = "LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID"
 	t.Setenv(toggle, "true")
 	t.Setenv(suffixes, "_addsub")
+	t.Setenv(matchTelegramID, "false")
 	mgr, store, provider := newMemManager(t, nil)
 	ctx := context.Background()
 
@@ -109,15 +111,21 @@ func TestManagerMem_LinkedSubscriptionSettings(t *testing.T) {
 	if display, err := mgr.Apply(ctx, suffixes, ""); err != nil || display != "" {
 		t.Fatalf("clear suffixes: %q, %v", display, err)
 	}
+	if display, err := mgr.Apply(ctx, matchTelegramID, "true"); err != nil || display != "true" || !provider.Load().LinkedSubscriptionsMatchTelegramID {
+		t.Fatalf("enable Telegram ID check: %q, %v", display, err)
+	}
 	reloaded, accepted, rejected, err := config.MergeSavedOverrides("", store.values)
-	if err != nil || len(accepted) != 2 || len(rejected) != 0 {
+	if err != nil || len(accepted) != 3 || len(rejected) != 0 {
 		t.Fatalf("reload: accepted=%v rejected=%v err=%v", accepted, rejected, err)
 	}
-	if reloaded.LinkedSubscriptions || len(reloaded.LinkedSubscriptionSuffixes) != 0 {
-		t.Fatal("saved toggle and empty list did not take precedence over .env")
+	if reloaded.LinkedSubscriptions || len(reloaded.LinkedSubscriptionSuffixes) != 0 || !reloaded.LinkedSubscriptionsMatchTelegramID {
+		t.Fatal("saved linked subscription settings did not take precedence over .env")
 	}
 	if display, err := mgr.Reset(ctx, suffixes); err != nil || display != "_addsub" {
 		t.Fatalf("reset suffixes: %q, %v", display, err)
+	}
+	if display, err := mgr.Reset(ctx, matchTelegramID); err != nil || display != "false" || provider.Load().LinkedSubscriptionsMatchTelegramID {
+		t.Fatalf("reset Telegram ID check: %q, %v", display, err)
 	}
 }
 

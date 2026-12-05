@@ -134,6 +134,10 @@ func run() int {
 		return 1
 	}
 	logger.Info(i18n.T("log.redis_connected"))
+	if err := redisCache.MigrateLinkedRestoreTimers(ctx); err != nil {
+		logger.WithError(err).Error(i18n.T("log.linked_restore_migration_failed"))
+		return 1
+	}
 
 	appliedOverrides := map[string]string{}
 	overrides, err := redisCache.GetConfigOverrides(ctx)
@@ -233,7 +237,7 @@ func run() int {
 		if !current.LinkedSubscriptions || len(current.LinkedSubscriptionSuffixes) == 0 {
 			return nil, nil
 		}
-		return subscriptionBans.RelatedUsernames(ctx, userID, current.LinkedSubscriptionSuffixes)
+		return subscriptionBans.RelatedUsernames(ctx, userID, current)
 	})
 
 	if cfg.ASNGrouping && cfg.SubnetGrouping {

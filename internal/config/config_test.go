@@ -15,6 +15,7 @@ func clearEnv() {
 		"USER_CACHE_TTL", "DEFAULT_DEVICE_LIMIT",
 		"ACTION_MODE", "AUTO_DISABLE_DURATION", "IGNORE_DURATION",
 		"LINKED_SUBSCRIPTIONS", "LINKED_SUBSCRIPTION_SUFFIXES",
+		"LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_THREAD_ID", "TELEGRAM_ADMIN_IDS",
 		"TELEGRAM_PROXY",
 		"WHITELIST_USER_IDS",
@@ -65,11 +66,12 @@ func TestLoadConfig_LinkedSubscriptions(t *testing.T) {
 	}
 	t.Setenv("LINKED_SUBSCRIPTIONS", "true")
 	t.Setenv("LINKED_SUBSCRIPTION_SUFFIXES", "_addsub, _pro, ,")
+	t.Setenv("LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID", "true")
 	cfg, err = LoadConfig("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.LinkedSubscriptions || !reflect.DeepEqual(cfg.LinkedSubscriptionSuffixes, []string{"_addsub", "_pro"}) {
+	if !cfg.LinkedSubscriptions || !cfg.LinkedSubscriptionsMatchTelegramID || !reflect.DeepEqual(cfg.LinkedSubscriptionSuffixes, []string{"_addsub", "_pro"}) {
 		t.Fatalf("unexpected linked subscription settings: %t %v", cfg.LinkedSubscriptions, cfg.LinkedSubscriptionSuffixes)
 	}
 }

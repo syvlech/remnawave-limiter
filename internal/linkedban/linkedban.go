@@ -24,7 +24,6 @@ type panel interface {
 
 type store interface {
 	NextLinkedBanID(context.Context) (int64, error)
-	LinkedBanGroup(context.Context, int64) (int64, error)
 	LinkedBanMembers(context.Context, int64) ([]int64, error)
 	TrackLinkedBan(ctx context.Context, groupID, userID int64) error
 	ForgetLinkedBan(ctx context.Context, groupID int64, userIDs []int64) error
@@ -172,7 +171,7 @@ func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config,
 	}
 
 	result := BanResult{RelatedUsernames: usernames(related)}
-	record := func(id int64) error {
+	record := func(id int64, disabledNow bool) error {
 		storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 		defer cancel()
 		var err error
@@ -185,16 +184,18 @@ func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config,
 			err = s.store.TrackLinkedBan(storeCtx, groupID, id)
 		}
 		if err != nil {
-			return errors.Join(err, s.rollback(ctx, id))
+			if disabledNow {
+				return errors.Join(err, s.rollback(ctx, id))
+			}
+			return err
 		}
 		result.RestoreGroupID = groupID
 		result.Applied = true
 		return nil
 	}
-	if !alreadyDisabled {
-		if err := record(userID); err != nil {
-			return BanResult{}, err
-		}
+	// An explicit manual ban replaces the target's timer even if it is already disabled.
+	if err := record(userID, !alreadyDisabled); err != nil {
+		return BanResult{}, err
 	}
 
 	errs := []error{lookupErr}
@@ -205,7 +206,7 @@ func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config,
 			}
 			continue
 		}
-		if err := record(id); err != nil {
+		if err := record(id, true); err != nil {
 			errs = append(errs, fmt.Errorf("linked user %d: %w", id, err))
 		}
 	}
@@ -228,10 +229,6 @@ func (s *Service) rollback(ctx context.Context, userID int64) error {
 		return fmt.Errorf("roll back ban for user %d: %w", userID, err)
 	}
 	return nil
-}
-
-func (s *Service) GroupOf(ctx context.Context, userID int64) (int64, error) {
-	return s.store.LinkedBanGroup(ctx, userID)
 }
 
 func (s *Service) RestoreGroup(ctx context.Context, groupID int64, manual bool) error {

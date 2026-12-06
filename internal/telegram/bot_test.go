@@ -487,7 +487,8 @@ func TestParseActionData(t *testing.T) {
 	}{
 		{"disable:77", Action{Name: "disable", UserID: 77}, true},
 		{"enable_linked:-66", Action{Name: "enable_linked", UserID: -66}, true},
-		{"enable_linked:66", Action{Name: "enable_linked", UserID: 66}, true},
+		{"enable_linked:66", Action{}, false},
+		{"enable:66", Action{Name: "enable", UserID: 66}, true},
 		{"enable_single:-66", Action{}, false},
 		{"ignore_temp:77:60", Action{Name: "ignore_temp", UserID: 77, Minutes: 60}, true},
 		{"disable_temp:9223372036854775807:1440", Action{Name: "disable_temp", UserID: 9223372036854775807, Minutes: 1440}, true},

@@ -134,10 +134,6 @@ func run() int {
 		return 1
 	}
 	logger.Info(i18n.T("log.redis_connected"))
-	if err := redisCache.MigrateLinkedRestoreTimers(ctx); err != nil {
-		logger.WithError(err).Error(i18n.T("log.linked_restore_migration_failed"))
-		return 1
-	}
 
 	appliedOverrides := map[string]string{}
 	overrides, err := redisCache.GetConfigOverrides(ctx)

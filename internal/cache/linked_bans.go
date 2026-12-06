@@ -15,7 +15,6 @@ const (
 	keyLinkedBanSequence      = "linked-ban:sequence"
 	prefixLinkedBanMembers    = "linked-ban:members:"
 	keyLinkedRestoreQ         = "restore:linked-queue"
-	keyLinkedRestoreMigrated  = "restore:linked-queue-migrated"
 	linkedRestoreMemberPrefix = "linked:"
 )
 
@@ -30,38 +29,6 @@ func restoreQueueMember(member string) (string, string) {
 		return keyLinkedRestoreQ, id
 	}
 	return keyRestoreQ, member
-}
-
-var migrateLinkedRestoreTimers = redis.NewScript(`
-	if redis.call('EXISTS', KEYS[4]) == 1 then
-		return
-	end
-	for _, id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
-		if redis.call('HGET', KEYS[3], id) == id then
-			local due = redis.call('ZSCORE', KEYS[1], id)
-			redis.call('ZADD', KEYS[2], 'NX', due, id)
-			redis.call('ZREM', KEYS[1], id)
-			local oldAttempts = ARGV[1] .. id
-			local newAttempts = ARGV[1] .. ARGV[2] .. id
-			if redis.call('EXISTS', oldAttempts) == 1 then
-				if redis.call('RENAMENX', oldAttempts, newAttempts) == 0 then
-					redis.call('DEL', oldAttempts)
-				end
-			end
-		end
-	end
-	redis.call('SET', KEYS[4], '1')
-	return 1
-`)
-
-func (c *Cache) MigrateLinkedRestoreTimers(ctx context.Context) error {
-	err := migrateLinkedRestoreTimers.Run(ctx, c.client, []string{
-		keyRestoreQ, keyLinkedRestoreQ, keyLinkedBanAnchors, keyLinkedRestoreMigrated,
-	}, prefixRestoreAttempts, linkedRestoreMemberPrefix).Err()
-	if err == redis.Nil {
-		return nil
-	}
-	return err
 }
 
 const detachLinkedBanLua = `
@@ -96,7 +63,7 @@ func (c *Cache) updateIndividualRestoreTimer(ctx context.Context, userID int64, 
 		formatUserID(userID), due, prefixLinkedBanMembers, prefixRestoreAttempts, linkedRestoreMemberPrefix).Err()
 }
 
-// New group IDs are negative so they cannot collide with legacy user-ID anchors.
+// Group IDs are negative to distinguish them from subscription IDs.
 func (c *Cache) NextLinkedBanID(ctx context.Context) (int64, error) {
 	return c.client.Decr(ctx, keyLinkedBanSequence).Result()
 }
@@ -117,14 +84,6 @@ func (c *Cache) RemoveLinkedRestoreTimer(ctx context.Context, groupID int64) err
 		return nil
 	})
 	return err
-}
-
-func (c *Cache) LinkedBanGroup(ctx context.Context, userID int64) (int64, error) {
-	groupID, err := c.client.HGet(ctx, keyLinkedBanAnchors, formatUserID(userID)).Int64()
-	if err == redis.Nil {
-		return 0, nil
-	}
-	return groupID, err
 }
 
 func (c *Cache) LinkedBanMembers(ctx context.Context, groupID int64) ([]int64, error) {

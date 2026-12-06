@@ -66,7 +66,8 @@ func parseActionData(data string) (Action, bool) {
 		return Action{}, false
 	}
 	userID, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || userID == 0 || (userID < 0 && parts[0] != "enable_linked") {
+	linked := parts[0] == "enable_linked"
+	if err != nil || userID == 0 || (userID < 0) != linked {
 		return Action{}, false
 	}
 	a := Action{Name: parts[0], UserID: userID}

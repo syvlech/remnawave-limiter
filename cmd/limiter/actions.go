@@ -59,9 +59,6 @@ func newActionHandler(panel userActions, store actionStore, cfg *config.Provider
 				defer unlock()
 				if current.LinkedSubscriptions && len(current.LinkedSubscriptionSuffixes) > 0 {
 					result, err := bans.Disable(ctx, a.UserID, current, duration, false)
-					if err == nil && !result.Applied {
-						return 0, telegram.ErrStaleAction
-					}
 					return result.RestoreGroupID, err
 				}
 			}
@@ -102,20 +99,6 @@ func newActionHandler(panel userActions, store actionStore, cfg *config.Provider
 						return 0, telegram.ErrStaleAction
 					}
 					return 0, err
-				}
-				// Old messages carried only the user ID. Respect the current
-				// switch for these messages. New buttons carry their scope.
-				if a.Name == "enable" && cfg.Load().LinkedSubscriptions {
-					groupID, err := bans.GroupOf(ctx, a.UserID)
-					if err != nil {
-						return 0, err
-					}
-					if groupID < 0 {
-						return 0, telegram.ErrStaleAction
-					}
-					if groupID > 0 {
-						return 0, bans.RestoreGroup(ctx, groupID, true)
-					}
 				}
 			} else if a.Name == "enable_linked" {
 				return 0, telegram.ErrStaleAction

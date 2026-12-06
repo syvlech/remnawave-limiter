@@ -30,10 +30,6 @@ func (s *memoryStore) NextLinkedBanID(context.Context) (int64, error) {
 	return s.sequence, nil
 }
 
-func (s *memoryStore) LinkedBanGroup(_ context.Context, id int64) (int64, error) {
-	return s.anchors[id], nil
-}
-
 func (s *memoryStore) LinkedBanMembers(_ context.Context, anchor int64) ([]int64, error) {
 	var ids []int64
 	for id, owner := range s.anchors {
@@ -274,8 +270,8 @@ func TestPartialGroupBanCanBeRetried(t *testing.T) {
 	if err := service.RestoreGroup(ctx, second.RestoreGroupID, true); err != nil {
 		t.Fatal(err)
 	}
-	panel.checkStatus(t, "ACTIVE", 2)
-	panel.checkStatus(t, "DISABLED", 1, 3)
+	panel.checkStatus(t, "ACTIVE", 1, 2)
+	panel.checkStatus(t, "DISABLED", 3)
 	if err := service.RestoreGroup(ctx, first.RestoreGroupID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -402,8 +398,12 @@ func TestGroupRestoreLeavesIndividualBanOnFormerMember(t *testing.T) {
 	if err != nil || result.RestoreGroupID >= 0 {
 		t.Fatalf("disable: %+v, %v", result, err)
 	}
-	if err := state.SetRestoreTimer(ctx, 1, 2*time.Minute); err != nil {
-		t.Fatal(err)
+	updated, err := service.Disable(ctx, 1, cfg, 2*time.Minute, false)
+	if err != nil || !updated.Applied || updated.RestoreGroupID != 0 {
+		t.Fatalf("update manual ban: %+v, %v", updated, err)
+	}
+	if state.linkedTimers[result.RestoreGroupID] != time.Minute {
+		t.Fatalf("manual update changed the old group's timer: %v", state.linkedTimers)
 	}
 	if err := service.RestoreGroup(ctx, result.RestoreGroupID, true); err != nil {
 		t.Fatal(err)
@@ -413,4 +413,40 @@ func TestGroupRestoreLeavesIndividualBanOnFormerMember(t *testing.T) {
 	if state.timers[1] != 2*time.Minute || len(state.linkedTimers) != 0 {
 		t.Fatalf("group restore changed individual timer: %v, linked timers: %v", state.timers, state.linkedTimers)
 	}
+}
+
+func TestManualBanReplacesTemporaryTimerForAlreadyDisabledSubscription(t *testing.T) {
+	for _, duration := range []time.Duration{0, 2 * time.Minute} {
+		t.Run(duration.String(), func(t *testing.T) {
+			ctx := context.Background()
+			service, panel, state := setup(t, "")
+			cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_pro"}}
+			const userID = 5 // This subscription has no matching peers.
+			if result, err := service.Disable(ctx, userID, cfg, time.Minute, true); err != nil || !result.Applied {
+				t.Fatalf("initial ban: %+v, %v", result, err)
+			}
+			if attempt, err := service.Disable(ctx, userID, cfg, 3*time.Minute, true); err != nil || attempt.Applied || state.timers[userID] != time.Minute {
+				t.Fatalf("automatic check changed an existing ban: %+v, timers=%v, error=%v", attempt, state.timers, err)
+			}
+			result, err := service.Disable(ctx, userID, cfg, duration, false)
+			if err != nil || !result.Applied || result.RestoreGroupID != 0 {
+				t.Fatalf("updated ban: %+v, %v", result, err)
+			}
+			if got, exists := state.timers[userID]; got != duration || exists != (duration > 0) {
+				t.Fatalf("timer = %v (exists: %t), want %v", got, exists, duration)
+			}
+			panel.checkStatus(t, "DISABLED", userID)
+		})
+	}
+}
+
+func TestManualTimerFailureLeavesAlreadyDisabledSubscriptionDisabled(t *testing.T) {
+	service, panel, state := setup(t, "")
+	state.timerErr = errors.New("Redis unavailable")
+	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_already"}}
+	if result, err := service.Disable(context.Background(), 4, cfg, time.Minute, false); result.Applied || !errors.Is(err, state.timerErr) {
+		t.Fatalf("disable with failed timer: %+v, error: %v", result, err)
+	}
+	panel.checkStatus(t, "DISABLED", 4)
+	panel.checkStatus(t, "ACTIVE", 1)
 }

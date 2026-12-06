@@ -64,6 +64,10 @@ type Config struct {
 	DailyReportTime          string
 	UpdateCheck              bool
 
+	LinkedSubscriptions                bool
+	LinkedSubscriptionSuffixes         []string
+	LinkedSubscriptionsMatchTelegramID bool
+
 	TrafficMonitor          bool
 	TrafficSpikeFactor      float64
 	TrafficSpikeMinGB       int
@@ -219,6 +223,10 @@ func LoadConfigWithOverrides(envPath string, overrides map[string]string) (*Conf
 		SharedHWIDHistoryDays:    l.getEnvInt("SHARED_HWID_HISTORY_DAYS", 30),
 		SharedHWIDTrafficMB:      l.getEnvInt("SHARED_HWID_TRAFFIC_LIMIT_MB", 0),
 		HealthAddr:               l.getEnv("HEALTH_ADDR", ""),
+
+		LinkedSubscriptions:                l.getEnvBool("LINKED_SUBSCRIPTIONS", false),
+		LinkedSubscriptionSuffixes:         parseList(l.lookup("LINKED_SUBSCRIPTION_SUFFIXES")),
+		LinkedSubscriptionsMatchTelegramID: l.getEnvBool("LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID", false),
 	}
 
 	if err := l.err(); err != nil {

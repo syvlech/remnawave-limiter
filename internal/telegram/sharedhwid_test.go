@@ -93,14 +93,14 @@ func TestKeptRows_TrafficRestoreSurvivesOtherActions(t *testing.T) {
 		t.Error("в сообщении без кнопок её нет")
 	}
 
-	rows := keptRows("disable", 7, true)
-	if len(rows) != 2 || rows[0][0].Data != data || rows[1][0].Data != actionData("enable", 7) {
+	rows := keptRows("disable", 7, 0, true)
+	if len(rows) != 2 || rows[0][0].Data != data || rows[1][0].Data != actionData("enable_single", 7) {
 		t.Errorf("после отключения остаются «Вернуть трафик» и «Включить»: %+v", rows)
 	}
-	if rows := keptRows(ActionTrafficRestore, 7, true); len(rows) != 0 {
+	if rows := keptRows(ActionTrafficRestore, 7, 0, true); len(rows) != 0 {
 		t.Errorf("после возврата трафика кнопка пропадает: %+v", rows)
 	}
-	if rows := keptRows("ignore", 7, false); len(rows) != 0 {
+	if rows := keptRows("ignore", 7, 0, false); len(rows) != 0 {
 		t.Errorf("без кнопки в алерте ничего не добавляется: %+v", rows)
 	}
 }

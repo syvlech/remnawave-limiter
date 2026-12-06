@@ -19,6 +19,34 @@ func row(header, value string) string {
 	return tableRow(header, value)
 }
 
+func TestWithLinkedBanResult(t *testing.T) {
+	const body = "<h3>Alert</h3><p>Details</p>"
+	if got := WithLinkedBanResult(body, nil, false); got != body {
+		t.Errorf("individual alert changed: %q", got)
+	}
+	for _, tc := range []struct {
+		name    string
+		partial bool
+		want    string
+	}{
+		{"complete", false, "Активные подписки группы отключены"},
+		{"partial", true, "Групповой бан применён частично"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := WithLinkedBanResult(body, []string{"test_123", "test<&"}, tc.partial)
+			for _, want := range []string{tc.want, "<code>test_123</code>", "<code>test&lt;&amp;</code>", "Кнопка восстановления"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("expected %q in %s", want, got)
+				}
+			}
+			if !strings.HasPrefix(got, "<h3>Alert</h3><p><b>") || !strings.HasSuffix(got, "<p>Details</p>") {
+				t.Errorf("expected the group notice before details: %s", got)
+			}
+			assertBalancedHTML(t, got)
+		})
+	}
+}
+
 func TestFormatManualAlert(t *testing.T) {
 	loc := time.UTC
 	user := &api.CachedUser{

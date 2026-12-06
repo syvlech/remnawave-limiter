@@ -168,11 +168,42 @@ func TestSendManualAlert_SendsRichMessageWithButtonsAndThread(t *testing.T) {
 	assertBalancedHTML(t, html)
 }
 
+func TestManualBanAlertsShowLinkedSubscriptions(t *testing.T) {
+	b, fake := newTestBot(t, -100500, 7)
+	b.SetLinkedSubscriptionsLookup(func(_ context.Context, userID int64) ([]string, error) {
+		if userID != 99 {
+			t.Errorf("lookup for unexpected user %d", userID)
+		}
+		return []string{"test_123", "test_123_dopka"}, nil
+	})
+	ctx := context.Background()
+	const body = "<h3>alert</h3><p>details</p>"
+	if err := b.SendManualAlert(ctx, body, 99, 30, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SendSharedHWIDAlert(ctx, body, 99, 30, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.find("sendRichMessage")
+	if len(calls) != 2 {
+		t.Fatalf("got %d alerts, want 2", len(calls))
+	}
+	for _, call := range calls {
+		html := richHTML(t, call.fields)
+		for _, want := range []string{"<code>test_123</code>", "<code>test_123_dopka</code>", "Кнопки отключения применяются ко всей группе.", "disable:99", "disable_temp:99:30"} {
+			if !strings.Contains(html, want) {
+				t.Errorf("expected %q in alert %s", want, html)
+			}
+		}
+		assertBalancedHTML(t, html)
+	}
+}
+
 func TestSendRich_FallsBackToPlainText(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
 	fake.rejectRich = true
 
-	if err := b.SendAutoAlert(context.Background(), "<h3>Отключено</h3><p>a &amp; b</p>", 5); err != nil {
+	if err := b.SendAutoAlert(context.Background(), "<h3>Отключено</h3><p>a &amp; b</p>", 5, 0); err != nil {
 		t.Fatalf("SendAutoAlert: %v", err)
 	}
 
@@ -187,7 +218,7 @@ func TestSendRich_FallsBackToPlainText(t *testing.T) {
 	if f["parse_mode"] != "" {
 		t.Errorf("запасное сообщение отправляется без разметки, parse_mode=%q", f["parse_mode"])
 	}
-	if !strings.Contains(f["reply_markup"], `"callback_data":"enable:5"`) {
+	if !strings.Contains(f["reply_markup"], `"callback_data":"enable_single:5"`) {
 		t.Errorf("кнопки должны перейти в inline-клавиатуру: %s", f["reply_markup"])
 	}
 }
@@ -233,9 +264,9 @@ func TestHandleCallback_LegacyTextAlertEditsMessage(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
 
 	var got Action
-	b.SetActionHandler(func(_ context.Context, a Action) error {
+	b.SetActionHandler(func(_ context.Context, a Action) (int64, error) {
 		got = a
-		return nil
+		return 0, nil
 	})
 
 	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "disable:77"))
@@ -255,7 +286,7 @@ func TestHandleCallback_LegacyTextAlertEditsMessage(t *testing.T) {
 	if !strings.HasPrefix(f["text"], "Нарушение &lt;user&gt;") {
 		t.Errorf("исходный текст не экранирован: %q", f["text"])
 	}
-	if f["reply_markup"] != `{"inline_keyboard":[[{"text":"🔓 Включить подписку","style":"success","callback_data":"enable:77"}]]}` {
+	if f["reply_markup"] != `{"inline_keyboard":[[{"text":"🔓 Включить подписку","style":"success","callback_data":"enable_single:77"}]]}` {
 		t.Errorf("должна остаться только кнопка включения, reply_markup = %s", f["reply_markup"])
 	}
 	if len(fake.find("answerCallbackQuery")) != 1 {
@@ -265,7 +296,7 @@ func TestHandleCallback_LegacyTextAlertEditsMessage(t *testing.T) {
 
 func TestHandleCallback_LegacyTextAlertDropRemovesButtons(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) error { return nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 0, nil })
 
 	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "drop:77"))
 
@@ -290,7 +321,7 @@ func richCallbackUpdate(fromID int64, data string) *models.Update {
 
 func TestHandleCallback_RichAlertKeepsContentAndOffersUndo(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) error { return nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 0, nil })
 
 	b.handleUpdate(context.Background(), nil, richCallbackUpdate(42, "disable:77"))
 
@@ -309,7 +340,7 @@ func TestHandleCallback_RichAlertKeepsContentAndOffersUndo(t *testing.T) {
 	if strings.Contains(raw, "drop:77") {
 		t.Errorf("старые кнопки алерта должны исчезнуть: %s", raw)
 	}
-	for _, want := range []string{`"type":"heading"`, `"bob"`, "Подписка отключена навсегда", "@admin", `"type":"date_time"`, `"callback_data":"enable:77"`} {
+	for _, want := range []string{`"type":"heading"`, `"bob"`, "Подписка отключена навсегда", "@admin", `"type":"date_time"`, `"callback_data":"enable_single:77"`} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("rich_message не содержит %s: %s", want, raw)
 		}
@@ -318,13 +349,30 @@ func TestHandleCallback_RichAlertKeepsContentAndOffersUndo(t *testing.T) {
 
 func TestHandleCallback_RichAlertDropHasNoUndo(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) error { return nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 0, nil })
 
 	b.handleUpdate(context.Background(), nil, richCallbackUpdate(42, "drop:77"))
 
 	raw := fake.find("editMessageText")[0].fields["rich_message"]
 	if strings.Contains(raw, `"type":"buttons"`) {
 		t.Errorf("после сброса подключений кнопок быть не должно: %s", raw)
+	}
+}
+
+func TestDisableAlertRestoresTheRecordedGroup(t *testing.T) {
+	b, fake := newTestBot(t, 100, 0)
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return -66, nil })
+	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "disable:77"))
+	fields := fake.find("editMessageText")[0].fields
+	if !strings.Contains(fields["reply_markup"], `"callback_data":"enable_linked:-66"`) {
+		t.Fatalf("restore action uses the wrong scope: %s", fields["reply_markup"])
+	}
+	if err := b.SendAutoAlert(context.Background(), "<p>alert</p>", 77, -66); err != nil {
+		t.Fatal(err)
+	}
+	fields = fake.find("sendRichMessage")[0].fields
+	if got := buttonData(richHTML(t, fields)); got != "enable_linked:-66" {
+		t.Fatalf("automatic restore action = %q", got)
 	}
 }
 
@@ -351,9 +399,9 @@ func TestHandleCallback_NonAdminRejected(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
 
 	called := false
-	b.SetActionHandler(func(context.Context, Action) error {
+	b.SetActionHandler(func(context.Context, Action) (int64, error) {
 		called = true
-		return nil
+		return 0, nil
 	})
 
 	b.handleUpdate(context.Background(), nil, callbackUpdate(1, "disable:77"))
@@ -402,9 +450,9 @@ func TestStartPolling_DeliversUpdatesAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.SetActionHandler(func(_ context.Context, a Action) error {
+	b.SetActionHandler(func(_ context.Context, a Action) (int64, error) {
 		acted <- a.Name
-		return nil
+		return 0, nil
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -438,6 +486,10 @@ func TestParseActionData(t *testing.T) {
 		ok   bool
 	}{
 		{"disable:77", Action{Name: "disable", UserID: 77}, true},
+		{"enable_linked:-66", Action{Name: "enable_linked", UserID: -66}, true},
+		{"enable_linked:66", Action{}, false},
+		{"enable:66", Action{Name: "enable", UserID: 66}, true},
+		{"enable_single:-66", Action{}, false},
 		{"ignore_temp:77:60", Action{Name: "ignore_temp", UserID: 77, Minutes: 60}, true},
 		{"disable_temp:9223372036854775807:1440", Action{Name: "disable_temp", UserID: 9223372036854775807, Minutes: 1440}, true},
 		{"ignore_temp:77:0", Action{}, false},
@@ -484,9 +536,9 @@ func TestAlertButtons_CarryDuration(t *testing.T) {
 func TestHandleCallback_PassesDurationFromButton(t *testing.T) {
 	b, _ := newTestBot(t, 100, 0)
 	var got Action
-	b.SetActionHandler(func(_ context.Context, a Action) error {
+	b.SetActionHandler(func(_ context.Context, a Action) (int64, error) {
 		got = a
-		return nil
+		return 0, nil
 	})
 
 	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "ignore_temp:77:60"))
@@ -498,8 +550,8 @@ func TestHandleCallback_PassesDurationFromButton(t *testing.T) {
 
 func TestHandleCallback_StaleActionNotMarkedDone(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) error {
-		return fmt.Errorf("длительность неизвестна: %w", ErrStaleAction)
+	b.SetActionHandler(func(context.Context, Action) (int64, error) {
+		return 0, fmt.Errorf("длительность неизвестна: %w", ErrStaleAction)
 	})
 
 	b.handleUpdate(context.Background(), nil, callbackUpdate(42, "ignore_temp:77"))
@@ -524,7 +576,7 @@ func inaccessibleCallbackUpdate(fromID int64, data string) *models.Update {
 
 func TestHandleCallback_InaccessibleAlertGetsSeparateReport(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
-	b.SetActionHandler(func(context.Context, Action) error { return nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 0, nil })
 
 	b.handleUpdate(context.Background(), nil, inaccessibleCallbackUpdate(42, "disable:77"))
 
@@ -542,7 +594,7 @@ func TestHandleCallback_InaccessibleAlertGetsSeparateReport(t *testing.T) {
 			t.Errorf("отчёт не содержит %q: %s", want, html)
 		}
 	}
-	if buttonData(html) != "enable:77" {
+	if buttonData(html) != "enable_single:77" {
 		t.Errorf("после отключения в отчёте нужна кнопка включения: %s", html)
 	}
 	assertBalancedHTML(t, html)
@@ -551,7 +603,7 @@ func TestHandleCallback_InaccessibleAlertGetsSeparateReport(t *testing.T) {
 func TestHandleCallback_RejectedRichEditFallsBackToReport(t *testing.T) {
 	b, fake := newTestBot(t, 100, 0)
 	fake.rejectRich = true
-	b.SetActionHandler(func(context.Context, Action) error { return nil })
+	b.SetActionHandler(func(context.Context, Action) (int64, error) { return 0, nil })
 
 	b.handleUpdate(context.Background(), nil, richCallbackUpdate(42, "disable_temp:77:30"))
 
@@ -564,7 +616,7 @@ func TestHandleCallback_RejectedRichEditFallsBackToReport(t *testing.T) {
 		!strings.Contains(f["reply_parameters"], `"message_id":5`) {
 		t.Errorf("неожиданный отчёт: %v", f)
 	}
-	if !strings.Contains(f["reply_markup"], `"callback_data":"enable:77"`) {
+	if !strings.Contains(f["reply_markup"], `"callback_data":"enable_single:77"`) {
 		t.Errorf("в отчёте нужна кнопка включения: %s", f["reply_markup"])
 	}
 }
@@ -731,7 +783,7 @@ func TestDailyReport_StatsButtonSendsNewMessage(t *testing.T) {
 
 func TestActionReport_UsesConfiguredLocation(t *testing.T) {
 	loc := time.FixedZone("TEST+9", 9*3600)
-	html := actionReport("drop", 77, "@admin", 0, loc).HTML
+	html := actionReport("drop", 77, 0, "@admin", 0, loc).HTML
 	want := time.Now().In(loc).Format("02.01.2006 15:")
 	if !strings.Contains(html, want) {
 		t.Errorf("время действия должно быть в часовом поясе из TIMEZONE (%s): %s", want, html)

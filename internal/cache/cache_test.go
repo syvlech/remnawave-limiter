@@ -411,7 +411,7 @@ func TestCache_RestoreAttempts(t *testing.T) {
 	const userID int64 = 780
 
 	for want := int64(1); want <= 3; want++ {
-		got, err := c.IncrRestoreAttempts(ctx, userID)
+		got, err := c.IncrRestoreAttempts(ctx, formatUserID(userID))
 		if err != nil {
 			t.Fatalf("IncrRestoreAttempts error: %v", err)
 		}
@@ -420,11 +420,11 @@ func TestCache_RestoreAttempts(t *testing.T) {
 		}
 	}
 
-	if err := c.ResetRestoreAttempts(ctx, userID); err != nil {
+	if err := c.ResetRestoreAttempts(ctx, formatUserID(userID)); err != nil {
 		t.Fatalf("ResetRestoreAttempts error: %v", err)
 	}
 
-	got, err := c.IncrRestoreAttempts(ctx, userID)
+	got, err := c.IncrRestoreAttempts(ctx, formatUserID(userID))
 	if err != nil {
 		t.Fatalf("IncrRestoreAttempts error: %v", err)
 	}
@@ -491,7 +491,7 @@ func TestCache_RemoveRestoreTimer(t *testing.T) {
 	if err := c.SetRestoreTimer(ctx, 8, -time.Second); err != nil {
 		t.Fatalf("SetRestoreTimer: %v", err)
 	}
-	if _, err := c.IncrRestoreAttempts(ctx, 7); err != nil {
+	if _, err := c.IncrRestoreAttempts(ctx, "7"); err != nil {
 		t.Fatalf("IncrRestoreAttempts: %v", err)
 	}
 

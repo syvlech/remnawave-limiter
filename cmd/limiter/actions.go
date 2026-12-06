@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/remnawave/limiter/internal/cache"
 	"github.com/remnawave/limiter/internal/config"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/linkedban"
 	"github.com/remnawave/limiter/internal/telegram"
 )
 
@@ -33,61 +35,93 @@ type actionStore interface {
 
 const actionStoreTimeout = 10 * time.Second
 
-func newActionHandler(panel userActions, store actionStore, cfg *config.Provider, logger *logrus.Logger) telegram.ActionHandler {
-	return func(ctx context.Context, a telegram.Action) error {
+func newActionHandler(panel userActions, store actionStore, cfg *config.Provider, logger *logrus.Logger, bans *linkedban.Service) telegram.ActionHandler {
+	return func(ctx context.Context, a telegram.Action) (int64, error) {
 		switch a.Name {
 		case "drop":
-			return panel.DropConnections(ctx, []int64{a.UserID})
+			return 0, panel.DropConnections(ctx, []int64{a.UserID})
 
-		case "disable":
-			if err := panel.DisableUser(ctx, a.UserID); err != nil && !api.IsAlreadyDisabled(err) {
-				return err
+		case "disable", "disable_temp":
+			current := cfg.Load()
+			var duration time.Duration
+			if a.Name == "disable_temp" {
+				minutes := buttonMinutes(a, current.AutoDisableDuration)
+				if minutes <= 0 {
+					return 0, fmt.Errorf(i18n.T("error.action.disable_duration"), telegram.ErrStaleAction)
+				}
+				duration = time.Duration(minutes) * time.Minute
 			}
-			return store.RemoveRestoreTimer(ctx, a.UserID)
-
-		case "disable_temp":
-			minutes := buttonMinutes(a, cfg.Load().AutoDisableDuration)
-			if minutes <= 0 {
-				return fmt.Errorf(i18n.T("error.action.disable_duration"), telegram.ErrStaleAction)
+			if bans != nil {
+				unlock, err := bans.Lock(ctx)
+				if err != nil {
+					return 0, err
+				}
+				defer unlock()
+				if current.LinkedSubscriptions && len(current.LinkedSubscriptionSuffixes) > 0 {
+					result, err := bans.Disable(ctx, a.UserID, current, duration, false)
+					return result.RestoreGroupID, err
+				}
+			}
+			if duration == 0 {
+				if err := panel.DisableUser(ctx, a.UserID); err != nil && !api.IsAlreadyDisabled(err) {
+					return 0, err
+				}
+				return 0, store.RemoveRestoreTimer(ctx, a.UserID)
 			}
 			disabledNow := true
 			if err := panel.DisableUser(ctx, a.UserID); err != nil {
 				if !api.IsAlreadyDisabled(err) {
-					return err
+					return 0, err
 				}
 				disabledNow = false
 			}
 			storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionStoreTimeout)
 			defer cancel()
-			if err := store.SetRestoreTimer(storeCtx, a.UserID, time.Duration(minutes)*time.Minute); err != nil {
+			if err := store.SetRestoreTimer(storeCtx, a.UserID, duration); err != nil {
 				logger.WithError(err).WithField("userID", a.UserID).Error(i18n.T("log.restore_timer_failed"))
 				if disabledNow && panel.EnableUser(storeCtx, a.UserID) == nil {
-					return fmt.Errorf(i18n.T("error.action.timer_rolled_back"), err)
+					return 0, fmt.Errorf(i18n.T("error.action.timer_rolled_back"), err)
 				}
-				return fmt.Errorf(i18n.T("error.action.timer_missing"), err)
+				return 0, fmt.Errorf(i18n.T("error.action.timer_missing"), err)
 			}
-			return nil
+			return 0, nil
 
-		case "enable":
-			if err := panel.EnableUser(ctx, a.UserID); err != nil && !api.IsAlreadyEnabled(err) {
-				return err
+		case "enable", "enable_single", "enable_linked":
+			if bans != nil {
+				unlock, err := bans.Lock(ctx)
+				if err != nil {
+					return 0, err
+				}
+				defer unlock()
+				if a.Name == "enable_linked" {
+					err := bans.RestoreGroup(ctx, a.UserID, true)
+					if errors.Is(err, linkedban.ErrGroupNotFound) {
+						return 0, telegram.ErrStaleAction
+					}
+					return 0, err
+				}
+			} else if a.Name == "enable_linked" {
+				return 0, telegram.ErrStaleAction
 			}
-			return store.RemoveRestoreTimer(ctx, a.UserID)
+			if err := panel.EnableUser(ctx, a.UserID); err != nil && !api.IsAlreadyEnabled(err) {
+				return 0, err
+			}
+			return 0, store.RemoveRestoreTimer(ctx, a.UserID)
 
 		case "ignore":
-			return store.AddToWhitelist(ctx, a.UserID)
+			return 0, store.AddToWhitelist(ctx, a.UserID)
 
 		case "ignore_temp":
 			minutes := buttonMinutes(a, cfg.Load().IgnoreDuration)
 			if minutes <= 0 {
-				return fmt.Errorf(i18n.T("error.action.ignore_duration"), telegram.ErrStaleAction)
+				return 0, fmt.Errorf(i18n.T("error.action.ignore_duration"), telegram.ErrStaleAction)
 			}
-			return store.AddToWhitelistTemp(ctx, a.UserID, time.Duration(minutes)*time.Minute)
+			return 0, store.AddToWhitelistTemp(ctx, a.UserID, time.Duration(minutes)*time.Minute)
 
 		case telegram.ActionTrafficRestore:
-			return restoreTraffic(ctx, panel, store, a.UserID)
+			return 0, restoreTraffic(ctx, panel, store, a.UserID)
 		}
-		return fmt.Errorf(i18n.T("error.action.unknown"), a.Name, telegram.ErrStaleAction)
+		return 0, fmt.Errorf(i18n.T("error.action.unknown"), a.Name, telegram.ErrStaleAction)
 	}
 }
 

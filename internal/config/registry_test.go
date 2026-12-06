@@ -9,6 +9,7 @@ import (
 func TestRegistry_EveryFieldIsFullyWired(t *testing.T) {
 	clearEnv()
 	setRequiredEnv()
+	t.Setenv("LINKED_SUBSCRIPTION_SUFFIXES", "_addsub")
 
 	cfg, err := LoadConfig("")
 	if err != nil {
@@ -93,6 +94,11 @@ func TestValidateRaw_TypeChecking(t *testing.T) {
 		{"LOG_LEVEL", "verbose", true},
 		{"DAILY_REPORT", "true", false},
 		{"DAILY_REPORT", "yes", true},
+		{"LINKED_SUBSCRIPTIONS", "true", false},
+		{"LINKED_SUBSCRIPTION_SUFFIXES", "_addsub, _pro-v2", false},
+		{"LINKED_SUBSCRIPTION_SUFFIXES", "", false},
+		{"LINKED_SUBSCRIPTION_SUFFIXES", " , ", true},
+		{"LINKED_SUBSCRIPTION_SUFFIXES", "_addsub, invalid suffix", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key+"="+tc.raw, func(t *testing.T) {

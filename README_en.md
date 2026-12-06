@@ -60,6 +60,7 @@ If you want the token to hold only what limiter actually calls:
 | `connections:by-node` | `POST /api/connections/by-node/{nodeUuid}` | starts IP collection on a node |
 | `connections:by-node-result` | `GET /api/connections/by-node/{jobId}` | collection result |
 | `users:by-id` | `GET /api/users/{id}` | device limit, user data and internal squads |
+| `users:by-username` | `GET /api/users/by-username/{username}` | find linked subscriptions when `LINKED_SUBSCRIPTIONS=true` |
 | `users:disable` | `POST /api/users/{id}/actions/disable` | disabling the subscription |
 | `users:enable` | `POST /api/users/{id}/actions/enable` | the "Enable" button and timed restore |
 | `connections:drop` | `POST /api/connections/drop` | only the "Drop connections" button: `manual` mode alerts, soft warnings (`AUTO_NOTIFY_SOFT`) and traffic alerts |
@@ -143,6 +144,9 @@ All settings via `.env` or environment variables.
 | `DEFAULT_DEVICE_LIMIT` | `0` | Limit when `hwidDeviceLimit` is unset. 0 = no limit |
 | `ACTION_MODE` | `manual` | `manual` — alert with buttons; `auto` — auto-disable subscription |
 | `AUTO_DISABLE_DURATION` | `15` | Temporary disable duration (min). 0 = permanent. In `manual` adds a button, in `auto` sets auto-restore time |
+| `LINKED_SUBSCRIPTIONS` | `false` | Apply limiter bans to subscriptions that share a base username |
+| `LINKED_SUBSCRIPTION_SUFFIXES` | — | Comma-separated username suffixes, e.g. `_addsub,_pro` |
+| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | Require matching Telegram IDs when discovering linked subscriptions |
 | `AUTO_NOTIFY_SOFT` | `false` | `auto` only. Excess **within tolerance** (`limit < devices <= limit+TOLERANCE`) triggers an informational alert with no ban. Ban only above `limit+TOLERANCE`. The tolerance here is the full one: `TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
 | `WEBHOOK_URL` | — | URL for webhooks on violations (POST JSON). Empty = disabled |
 | `WEBHOOK_SECRET` | — | Webhook secret for the HMAC-SHA256 signatures `X-Signature` (body) and `X-Signature-V2` (`<X-Timestamp>.<body>`). See [Webhook](#webhook) (optional) |
@@ -378,6 +382,16 @@ The duration of "Disable for N min" and "Ignore for N min" is stored in the butt
 | Disable permanently | Permanently deactivate the subscription |
 | Disable for N min | Temporary deactivation with auto-restore (when `AUTO_DISABLE_DURATION > 0`) |
 | Ignore | Add to whitelist: temporary if `IGNORE_DURATION > 0`, otherwise permanent |
+
+### Linked subscriptions
+
+The settings are available under `/settings` → “Actions”. Changes apply immediately and are saved in Redis. In a group chat, reply to the settings message with the suffix list.
+
+“Match Telegram ID” also requires the same positive `telegramId` on both accounts. Turning grouping off makes new bans individual. Existing group timers keep running, and an individual ban changes the restore behavior of its own account.
+
+To configure the defaults, set `LINKED_SUBSCRIPTIONS=true` and `LINKED_SUBSCRIPTION_SUFFIXES=_addsub,_pro` in `.env` and restart the limiter. Banning any of `tg_12345678`, `tg_12345678_addsub`, or `tg_12345678_pro` disables the active accounts in that group. This applies to automatic bans and Telegram actions. The timer or the "Enable group" button restores accounts recorded for the ban. Device limits are checked per account.
+
+Each group ban has its own restore list. A manual ban updates the selected subscription's duration even if it is already disabled. Other previously disabled subscriptions keep their timers. If an admin enables and then disables a subscription in the panel while its timer is pending, the timer can still enable it.
 
 ### Automatic mode (`ACTION_MODE=auto`)
 

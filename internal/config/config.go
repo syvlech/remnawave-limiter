@@ -78,6 +78,7 @@ type Config struct {
 	SharedHWIDMonitor     bool
 	SharedHWIDSquadUUIDs  []string
 	SharedHWIDHistoryDays int
+	SharedHWIDAction      string
 	SharedHWIDTrafficMB   int
 
 	HealthAddr string
@@ -86,6 +87,14 @@ type Config struct {
 var (
 	LogLevels  = []string{"trace", "debug", "info", "warn", "error"}
 	LogFormats = []string{"text", "json"}
+
+	SharedHWIDActions = []string{SharedHWIDActionNone, SharedHWIDActionTrafficLimit, SharedHWIDActionRemove}
+)
+
+const (
+	SharedHWIDActionNone         = "none"
+	SharedHWIDActionTrafficLimit = "traffic_limit"
+	SharedHWIDActionRemove       = "remove_subscription"
 )
 
 const MaxToleranceMultiplier = 100
@@ -221,7 +230,8 @@ func LoadConfigWithOverrides(envPath string, overrides map[string]string) (*Conf
 		SharedHWIDMonitor:        l.getEnvBool("SHARED_HWID_MONITOR", false),
 		SharedHWIDSquadUUIDs:     parseLowercaseList(l.getEnv("SHARED_HWID_SQUAD_UUIDS", "")),
 		SharedHWIDHistoryDays:    l.getEnvInt("SHARED_HWID_HISTORY_DAYS", 30),
-		SharedHWIDTrafficMB:      l.getEnvInt("SHARED_HWID_TRAFFIC_LIMIT_MB", 0),
+		SharedHWIDAction:         parseSharedHWIDAction(l.getEnv("SHARED_HWID_ACTION", SharedHWIDActionNone)),
+		SharedHWIDTrafficMB:      l.getEnvInt("SHARED_HWID_TRAFFIC_LIMIT_MB", 100),
 		HealthAddr:               l.getEnv("HEALTH_ADDR", ""),
 
 		LinkedSubscriptions:                l.getEnvBool("LINKED_SUBSCRIPTIONS", false),
@@ -366,6 +376,9 @@ func (cfg *Config) Validate() error {
 			return fmt.Errorf(i18n.T("error.config.squad_uuid"), entry)
 		}
 	}
+	if err := validateSharedHWIDAction(cfg); err != nil {
+		return err
+	}
 
 	for _, entry := range cfg.WhitelistUserIDs {
 		if _, err := strconv.ParseInt(entry, 10, 64); err != nil {
@@ -470,6 +483,38 @@ func canonicalIDs(items []string) []string {
 		}
 	}
 	return items
+}
+
+func parseSharedHWIDAction(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return SharedHWIDActionNone
+	}
+	return raw
+}
+
+func LegacySharedHWIDTrafficCut(cfg *Config, overrides map[string]string) bool {
+	if cfg.SharedHWIDAction != SharedHWIDActionNone || len(cfg.SharedHWIDSquadUUIDs) == 0 || cfg.SharedHWIDTrafficMB <= 0 {
+		return false
+	}
+	l := &loader{overrides: overrides}
+	return strings.TrimSpace(l.lookup("SHARED_HWID_ACTION")) == "" && strings.TrimSpace(l.lookup("SHARED_HWID_TRAFFIC_LIMIT_MB")) != ""
+}
+
+func validateSharedHWIDAction(cfg *Config) error {
+	if !contains(SharedHWIDActions, cfg.SharedHWIDAction) {
+		return fmt.Errorf(i18n.T("error.config.one_of"), "SHARED_HWID_ACTION", SharedHWIDActions, cfg.SharedHWIDAction)
+	}
+	if cfg.SharedHWIDAction == SharedHWIDActionNone {
+		return nil
+	}
+	if len(cfg.SharedHWIDSquadUUIDs) == 0 {
+		return fmt.Errorf(i18n.T("error.config.shared_hwid_action_squads"), cfg.SharedHWIDAction)
+	}
+	if cfg.SharedHWIDAction == SharedHWIDActionTrafficLimit && cfg.SharedHWIDTrafficMB <= 0 {
+		return errors.New(i18n.T("error.config.shared_hwid_action_traffic"))
+	}
+	return nil
 }
 
 func contains(list []string, value string) bool {

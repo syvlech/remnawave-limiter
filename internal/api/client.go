@@ -641,6 +641,13 @@ func (c *Client) SetTrafficLimit(ctx context.Context, userID int64, limitBytes i
 	return nil
 }
 
+func (c *Client) DeleteUser(ctx context.Context, userID int64) error {
+	if _, err := c.doRequest(ctx, http.MethodDelete, "/api/users/"+strconv.FormatInt(userID, 10), nil); err != nil {
+		return fmt.Errorf(i18n.T("error.api.delete_user"), userID, err)
+	}
+	return nil
+}
+
 func (c *Client) DropConnections(ctx context.Context, userIDs []int64) error {
 	if len(userIDs) == 0 {
 		return nil

@@ -317,8 +317,11 @@ func run() int {
 	hwidMon := hwidshare.New(cfgProvider, apiClient, mon, redisCache, bot, logger, loc)
 	go hwidMon.Run(sigCtx)
 	if cfg.SharedHWIDMonitor {
-		logger.WithField("squads", len(cfg.SharedHWIDSquadUUIDs)).
+		logger.WithFields(logrus.Fields{"squads": len(cfg.SharedHWIDSquadUUIDs), "action": cfg.SharedHWIDAction}).
 			Infof(i18n.T("log.shared_hwid_enabled"), hwidshare.PollInterval)
+	}
+	if config.LegacySharedHWIDTrafficCut(cfg, appliedOverrides) {
+		logger.WithField("SHARED_HWID_TRAFFIC_LIMIT_MB", cfg.SharedHWIDTrafficMB).Warn(i18n.T("log.shared_hwid_legacy_traffic"))
 	}
 
 	go bot.StartPolling(sigCtx)

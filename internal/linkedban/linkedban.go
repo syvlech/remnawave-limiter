@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/remnawave/limiter/internal/api"
 	"github.com/remnawave/limiter/internal/config"
 )
 
-const storeTimeout = 10 * time.Second
+const (
+	storeTimeout = 10 * time.Second
+
+	maxParallelLookups = 4
+)
 
 var ErrGroupNotFound = errors.New("linked ban no longer exists")
 
@@ -23,6 +28,7 @@ type panel interface {
 }
 
 type store interface {
+	IsWhitelisted(context.Context, int64) (bool, error)
 	NextLinkedBanID(context.Context) (int64, error)
 	LinkedBanMembers(context.Context, int64) ([]int64, error)
 	TrackLinkedBan(ctx context.Context, groupID, userID int64) error
@@ -50,7 +56,6 @@ func New(panel panel, store store) *Service {
 	return &Service{panel: panel, store: store, gate: make(chan struct{}, 1)}
 }
 
-// Lock keeps a ban, manual enable, and restore lease check from crossing.
 func (s *Service) Lock(ctx context.Context) (func(), error) {
 	select {
 	case s.gate <- struct{}{}:
@@ -76,20 +81,43 @@ func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, cfg *con
 	}
 	suffixes := cfg.LinkedSubscriptionSuffixes
 	base := baseName(user.Username, suffixes)
-	names := make(map[string]bool, len(suffixes)+1)
-	var users []*api.UserData
-	var errs []error
+	seen := make(map[string]bool, len(suffixes)+1)
+	var names []string
 	for _, suffix := range append([]string{""}, suffixes...) {
-		if err := ctx.Err(); err != nil {
-			errs = append(errs, err)
-			break
-		}
 		name := base + suffix
-		if names[name] || name == user.Username || baseName(name, suffixes) != base {
+		if seen[name] || name == user.Username || baseName(name, suffixes) != base {
 			continue
 		}
-		names[name] = true
-		found, err := s.panel.GetUserByUsername(ctx, name)
+		seen[name] = true
+		names = append(names, name)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	type lookup struct {
+		user *api.UserData
+		err  error
+	}
+	results := make([]lookup, len(names))
+	sem := make(chan struct{}, maxParallelLookups)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			found, err := s.panel.GetUserByUsername(ctx, name)
+			results[i] = lookup{user: found, err: err}
+		}()
+	}
+	wg.Wait()
+
+	var users []*api.UserData
+	var errs []error
+	for i, name := range names {
+		found, err := results[i].user, results[i].err
 		switch {
 		case api.IsNotFound(err):
 		case err != nil:
@@ -98,7 +126,13 @@ func (s *Service) relatedUsers(ctx context.Context, user *api.UserData, cfg *con
 			errs = append(errs, fmt.Errorf("invalid linked user response for %q", name))
 		case cfg.LinkedSubscriptionsMatchTelegramID && (found.TelegramID == nil || *found.TelegramID != *user.TelegramID):
 		case found.ID != user.ID:
-			users = append(users, found)
+			whitelisted, err := s.store.IsWhitelisted(ctx, found.ID)
+			switch {
+			case err != nil:
+				errs = append(errs, fmt.Errorf("linked user %d: %w", found.ID, err))
+			case !whitelisted:
+				users = append(users, found)
+			}
 		}
 	}
 	return users, errors.Join(errs...)
@@ -132,8 +166,6 @@ func (s *Service) RelatedUsernames(ctx context.Context, userID int64, cfg *confi
 	return usernames(related), err
 }
 
-// Disable uses one timer for the group and records the accounts it needs to
-// restore. Callers hold the lock until the panel and Redis operations finish.
 func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config, duration time.Duration, automatic bool) (BanResult, error) {
 	user, err := s.getUser(ctx, userID)
 	if err != nil {
@@ -193,7 +225,6 @@ func (s *Service) Disable(ctx context.Context, userID int64, cfg *config.Config,
 		result.Applied = true
 		return nil
 	}
-	// An explicit manual ban replaces the target's timer even if it is already disabled.
 	if err := record(userID, !alreadyDisabled); err != nil {
 		return BanResult{}, err
 	}

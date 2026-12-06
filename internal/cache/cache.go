@@ -78,6 +78,10 @@ func (c *Cache) SetUser(ctx context.Context, userID int64, user *api.CachedUser,
 	return c.client.Set(ctx, prefixUser+formatUserID(userID), data, ttl).Err()
 }
 
+func (c *Cache) ForgetUser(ctx context.Context, userID int64) error {
+	return c.client.Del(ctx, prefixUser+formatUserID(userID)).Err()
+}
+
 func (c *Cache) GetUser(ctx context.Context, userID int64) (*api.CachedUser, error) {
 	data, err := c.client.Get(ctx, prefixUser+formatUserID(userID)).Bytes()
 	if err == redis.Nil {

@@ -1,6 +1,6 @@
 package version
 
-var Version = "5.2.0"
+var Version = "5.3.0"
 
 const Repo = "syvlech/remnawave-limiter"
 

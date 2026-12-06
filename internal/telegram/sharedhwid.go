@@ -27,7 +27,25 @@ type SharedHWIDAlert struct {
 	Hidden   int
 	At       time.Time
 	Traffic  TrafficCut
+	Removal  RemovalState
 }
+
+type RemovalState int
+
+const (
+	RemovalUntouched RemovalState = iota
+	RemovalDone
+	RemovalFailed
+	RemovalSkipped
+)
+
+type SharedHWIDButtons int
+
+const (
+	SharedButtonsManual SharedHWIDButtons = iota
+	SharedButtonsTrafficRestore
+	SharedButtonsNone
+)
 
 type TrafficCutState int
 
@@ -61,8 +79,15 @@ func FormatSharedHWIDAlert(a SharedHWIDAlert, loc *time.Location) string {
 
 	b.WriteString("<h3>" + escapeHTML(i18n.T("shared_hwid.title")) + "</h3>")
 	b.WriteString("<table bordered striped compact>")
-	writeUserRows(&b, a.User)
-	if a.Status != "" {
+	user := a.User
+	removed := a.Removal == RemovalDone
+	if removed && user != nil {
+		u := *user
+		u.SubscriptionURL = ""
+		user = &u
+	}
+	writeUserRows(&b, user)
+	if a.Status != "" && !removed {
 		b.WriteString(tableRow(i18n.T("shared_hwid.status"), escapeHTML(userStatusText(a.Status))))
 	}
 	if !a.Created.IsZero() {
@@ -82,6 +107,9 @@ func FormatSharedHWIDAlert(a SharedHWIDAlert, loc *time.Location) string {
 	b.WriteString(tableRow(i18n.T("shared_hwid.others"), "<mark>"+strconv.Itoa(len(a.Accounts))+"</mark>"))
 	if row := trafficCutText(a.Traffic); row != "" {
 		b.WriteString(tableRow(i18n.T("shared_hwid.traffic"), row))
+	}
+	if row := removalText(a.Removal); row != "" {
+		b.WriteString(tableRow(i18n.T("shared_hwid.removal"), row))
 	}
 	b.WriteString(tableRow(i18n.T("alert.time"), tgTime(a.At, loc, "wDT")))
 	b.WriteString("</table>")
@@ -134,6 +162,18 @@ func trafficCutText(c TrafficCut) string {
 		return escapeHTML(fmt.Sprintf(i18n.T("shared_hwid.traffic_lower"), trafficLimitText(c.Previous)))
 	case TrafficCutFailed:
 		return escapeHTML(i18n.T("shared_hwid.traffic_failed"))
+	}
+	return ""
+}
+
+func removalText(r RemovalState) string {
+	switch r {
+	case RemovalDone:
+		return "<mark>" + escapeHTML(i18n.T("shared_hwid.removed")) + "</mark>"
+	case RemovalFailed:
+		return escapeHTML(i18n.T("shared_hwid.remove_failed"))
+	case RemovalSkipped:
+		return escapeHTML(i18n.T("shared_hwid.remove_skipped"))
 	}
 	return ""
 }

@@ -68,7 +68,8 @@
 | `hwid-user-devices:list-by-user` | `GET /api/hwid/devices/{userId}` | 告警中的“HWID 设备”部分；可选 |
 | `bandwidth-stats:node-usage` | `POST /api/bandwidth-stats/nodes/usage` | 流量监控（`TRAFFIC_MONITOR`）；可选 |
 | `hwid-user-devices:list` | `GET /api/hwid/devices` | 共用 HWID 检测（`SHARED_HWID_MONITOR`）；可选 |
-| 包含在 `users:*` 中 | `PATCH /api/users` | 共用 HWID 时的流量限制（`SHARED_HWID_TRAFFIC_LIMIT_MB`）和“恢复流量”按钮；可选 |
+| 包含在 `users:*` 中 | `PATCH /api/users` | 共用 HWID 时的流量限制（`SHARED_HWID_ACTION=traffic_limit`）和“恢复流量”按钮；可选 |
+| 包含在 `users:*` 中 | `DELETE /api/users/{id}` | 共用 HWID 时删除订阅（`SHARED_HWID_ACTION=remove_subscription`）；可选 |
 
 节点仅需读取权限：`nodes:*` 还会授予写入权限（重启和停用节点、修改配置档案（Config Profiles）和入站（Inbounds）），limiter 并不需要这些权限。
 
@@ -124,64 +125,122 @@ docker compose logs -f limiter                # 查看日志
 
 所有设置均通过 `.env` 或环境变量配置。
 
+**Remnawave 面板**
+
 | 参数 | 默认值 | 说明 |
 |----------|:---:|----------|
 | `REMNAWAVE_API_URL` | **必填** | Remnawave 面板地址 |
 | `REMNAWAVE_API_TOKEN` | **必填** | API 令牌（在面板中生成） |
 | `REMNAWAVE_COOKIES` | — | 额外的 Cookie 身份验证。格式：以 `;` 分隔的 `key=value`（例如 `cf_clearance=abc; session=xyz`）。适用于位于 Cloudflare/WAF 后的面板 |
 | `REMNAWAVE_HEADERS` | — | 每次 API 请求附带的额外 HTTP 请求头。格式：以 `;` 分隔的 `Name: Value`（例如 `X-Api-Key: secret123; X-Custom-Header: value`）。圆括号内的 `;` 不会分隔请求头（User-Agent 可原样填写），其他位置的 `;` 请写成 `\;`。适用于位于代理/Cloudflare/防护服务后的面板 |
+
+**Telegram**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `TELEGRAM_BOT_TOKEN` | **必填** | 从 @BotFather 获取的机器人令牌 |
 | `TELEGRAM_CHAT_ID` | **必填** | 接收告警的聊天/频道/群组 ID |
-| `TELEGRAM_ADMIN_IDS` | **必填** | 以逗号分隔的管理员 ID（只有这些用户可以点击操作按钮） |
 | `TELEGRAM_THREAD_ID` | — | 超级群组中的消息线程/话题 ID |
+| `TELEGRAM_ADMIN_IDS` | **必填** | 以逗号分隔的管理员 ID（只有这些用户可以点击操作按钮） |
 | `TELEGRAM_PROXY` | — | Telegram API 代理。支持协议：`http`、`https`、`socks5`、`socks5h`。格式：`scheme://[user:pass@]host:port` |
+
+**通用：语言、时区、存储、日志**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
+| `LANGUAGE` | `ru` | 界面语言：`ru`、`en` 或 `zh` |
+| `TIMEZONE` | `UTC` | 告警时间戳使用的时区（例如 `Europe/Moscow`） |
+| `REDIS_URL` | `redis://redis:6379` | Redis 地址 |
+| `LOG_LEVEL` | `info` | 日志详细程度：`trace`、`debug`、`info`、`warn`、`error`。`info` 每轮检查输出一条摘要，并记录所有操作；`debug` 额外记录各 IP 的详情及 Telegram 通信详情。可通过 `/settings` 在运行时修改 |
+| `LOG_FORMAT` | `text` | `text` 便于人工阅读，`json` 用于日志采集器（Loki、ELK）。修改后需要重启 |
+| `HEALTH_ADDR` | — | HTTP 存活检查端点 `/healthz` 的监听地址（例如 `:8080`）。留空 = 禁用 |
+
+**连接检查：轮询、来源、排除**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `CHECK_INTERVAL` | `60` | 检查间隔（秒） |
 | `ACTIVE_IP_WINDOW` | `120` | `lastSeen` 距今小于此值（秒）时，IP 被视为活跃 |
-| `TOLERANCE` | `0` | 允许超出限额的固定数量。限额 3 + 容差 1 → 达到 5 个及以上时触发操作 |
-| `TOLERANCE_MULTIPLIER` | `0` | 按限额比例的额外容差：`TOLERANCE + floor(limit × multiplier)`。0 表示不使用。允许范围为 `0..100` |
-| `COOLDOWN` | `300` | 同一用户两次告警之间的冷却时间（秒） |
 | `USER_CACHE_TTL` | `600` | 用户数据缓存有效期（秒） |
-| `DEFAULT_DEVICE_LIMIT` | `0` | 未设置 `hwidDeviceLimit` 时使用的限额。0 = 不限制 |
-| `ACTION_MODE` | `manual` | `manual`——发送带按钮的告警；`auto`——自动停用订阅 |
-| `AUTO_DISABLE_DURATION` | `15` | 临时停用时长（分钟）。0 = 永久。在 `manual` 模式下添加相应按钮，在 `auto` 模式下设置自动恢复时间 |
-| `LINKED_SUBSCRIPTIONS` | `false` | 将停用操作应用到具有相同基础用户名的订阅 |
-| `LINKED_SUBSCRIPTION_SUFFIXES` | — | 以逗号分隔的用户名后缀，例如 `_addsub,_pro` |
-| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | 查找关联订阅时核对 Telegram ID |
-| `AUTO_NOTIFY_SOFT` | `false` | 仅用于 `auto` 模式。超出数量**在容差范围内**（`limit < 设备数 <= limit+TOLERANCE`）时发送信息告警，不封禁。仅在超过 `limit+TOLERANCE` 时封禁。此处的容差为完整容差：`TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
-| `WEBHOOK_URL` | — | 违规时接收 Webhook 的 URL（POST JSON）。留空 = 禁用 |
-| `WEBHOOK_SECRET` | — | Webhook 密钥，用于 HMAC-SHA256 签名 `X-Signature`（请求体）和 `X-Signature-V2`（`<X-Timestamp>.<请求体>`）。参见 [Webhook](#webhook)（可选） |
-| `WEBHOOK_SECRET_HEADER` | `true` | 是否在 `X-Webhook-Secret` 请求头中发送原始密钥。为兼容性而保留；如果接收端验证签名，请关闭 |
-| `WHITELIST_USER_IDS` | — | 从检查中排除的用户数字 ID（以逗号分隔）。4.0 之前版本使用的 UUID 在此不适用 |
 | `IGNORED_NODE_UUIDS` | — | 收集 IP 时忽略的节点 UUID（不纳入报告和决策）。用于技术/测试节点 |
 | `IP_WHITELIST` | — | 从计数中排除的 IP 和/或 CIDR 子网，以逗号分隔。用于过滤节点/网桥/中继 IP。支持 IPv4/IPv6。示例：`203.0.113.5,10.0.0.0/8,2001:db8::/32` |
-| `IGNORE_DURATION` | `0` | “忽略”按钮操作的有效时长（分钟）。`0` = 永久。`> 0` = 带有效期的临时白名单 |
-| `VIOLATION_THRESHOLD` | `3` | 执行操作所需的违规次数。1 = 立即响应 |
-| `VIOLATION_THRESHOLD_WINDOW` | `3600` | 违规计数窗口（秒）。必须大于 `(VIOLATION_THRESHOLD − 1) × (COOLDOWN + CHECK_INTERVAL)`，否则阈值无法达到，配置会被拒绝 |
+| `WHITELIST_USER_IDS` | — | 从检查中排除的用户数字 ID（以逗号分隔）。4.0 之前版本使用的 UUID 在此不适用 |
+
+**设备限额与容差**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
+| `DEFAULT_DEVICE_LIMIT` | `0` | 未设置 `hwidDeviceLimit` 时使用的限额。0 = 不限制 |
+| `TOLERANCE` | `0` | 允许超出限额的固定数量。限额 3 + 容差 1 → 达到 5 个及以上时触发操作 |
+| `TOLERANCE_MULTIPLIER` | `0` | 按限额比例的额外容差：`TOLERANCE + floor(limit × multiplier)`。0 表示不使用。允许范围为 `0..100` |
+
+**设备计数：子网与 ASN（MaxMind）**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `SUBNET_GROUPING` | `false` | 按 `/SUBNET_PREFIX_V4` 对 IPv4 分组——统计子网而非 IP 数量（减少 CGNAT 导致的误判）。IPv6 逐 IP 计数 |
 | `SUBNET_PREFIX_V4` | `24` | IPv4 前缀长度（8..32）。24 为标准值；16 适合以移动网络用户为主的场景。在 `SUBNET_GROUPING=true` 时生效 |
 | `ASN_GROUPING` | `false` | 统计不同的 ASN 网络服务商数量，而非 IP/子网数量——最准确的反共享信号。每个无 ASN 的 IP 各自计为一个独立分组。优先于 `SUBNET_GROUPING`。需要 MaxMind ASN 数据库 |
-| `ASN_DATABASE_PATH` | `./geoip/GeoLite2-ASN.mmdb` | `GeoLite2-ASN.mmdb` 路径。目录自动创建。仅在使用非标准目录布局时修改 |
 | `MAXMIND_LICENSE_KEY` | — | MaxMind 密钥。设置后，启动时自动下载缺失的数据库，并在后台更新。[获取](https://www.maxmind.com/en/geolite2/signup) |
+| `ASN_DATABASE_PATH` | `./geoip/GeoLite2-ASN.mmdb` | `GeoLite2-ASN.mmdb` 路径。目录自动创建。仅在使用非标准目录布局时修改 |
 | `MAXMIND_UPDATE_INTERVAL` | `168h` | 数据库自动更新间隔（最小 `1h`）。仅在设置了 `MAXMIND_LICENSE_KEY` 时生效 |
-| `REDIS_URL` | `redis://redis:6379` | Redis 地址 |
-| `TIMEZONE` | `UTC` | 告警时间戳使用的时区（例如 `Europe/Moscow`） |
-| `LANGUAGE` | `ru` | 界面语言：`ru`、`en` 或 `zh` |
+
+**违规与处置**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
+| `COOLDOWN` | `300` | 同一用户两次告警之间的冷却时间（秒） |
+| `VIOLATION_THRESHOLD` | `3` | 执行操作所需的违规次数。1 = 立即响应 |
+| `VIOLATION_THRESHOLD_WINDOW` | `3600` | 违规计数窗口（秒）。必须大于 `(VIOLATION_THRESHOLD − 1) × (COOLDOWN + CHECK_INTERVAL)`，否则阈值无法达到，配置会被拒绝 |
+| `ACTION_MODE` | `manual` | `manual`——发送带按钮的告警；`auto`——自动停用订阅 |
+| `AUTO_DISABLE_DURATION` | `15` | 临时停用时长（分钟）。0 = 永久。在 `manual` 模式下添加相应按钮，在 `auto` 模式下设置自动恢复时间 |
+| `AUTO_NOTIFY_SOFT` | `false` | 仅用于 `auto` 模式。超出数量**在容差范围内**（`limit < 设备数 <= limit+TOLERANCE`）时发送信息告警，不封禁。仅在超过 `limit+TOLERANCE` 时封禁。此处的容差为完整容差：`TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
+| `IGNORE_DURATION` | `0` | “忽略”按钮操作的有效时长（分钟）。`0` = 永久。`> 0` = 带有效期的临时白名单 |
+
+**关联订阅**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
+| `LINKED_SUBSCRIPTIONS` | `false` | 将停用操作应用到具有相同基础用户名的订阅 |
+| `LINKED_SUBSCRIPTION_SUFFIXES` | — | 以逗号分隔的用户名后缀，例如 `_addsub,_pro` |
+| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | 仅当两个订阅填有相同的 Telegram ID 时才视为关联。设为 `false` 时仅按用户名关联：能自选 `<他人用户名>_addsub` 这类用户名的人可以让他人的订阅被停用，因此除非用户名完全由您分配，否则请开启。白名单中的用户不会作为关联订阅被停用 |
+
+**报告与通知**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `DAILY_REPORT` | `true` | 向聊天发送每日违规报告（违规排行 + 计数）。可通过 `/settings` 在运行时切换 |
 | `DAILY_REPORT_TIME` | `21:00` | 发送报告的本地时间（`HH:MM`，使用 `TIMEZONE`）。修改后需要重启 |
 | `UPDATE_CHECK` | `true` | 每天在 GitHub 上检查一次新版本并在聊天中通知，每个版本只通知一次。见[检查更新](#检查更新update_checktrue)。可通过 `/settings` 在运行时切换 |
+
+**Webhook**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
+| `WEBHOOK_URL` | — | 违规时接收 Webhook 的 URL（POST JSON）。留空 = 禁用 |
+| `WEBHOOK_SECRET` | — | Webhook 密钥，用于 HMAC-SHA256 签名 `X-Signature`（请求体）和 `X-Signature-V2`（`<X-Timestamp>.<请求体>`）。参见 [Webhook](#webhook)（可选） |
+| `WEBHOOK_SECRET_HEADER` | `true` | 是否在 `X-Webhook-Secret` 请求头中发送原始密钥。为兼容性而保留；如果接收端验证签名，请关闭 |
+
+**流量监控**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `TRAFFIC_MONITOR` | `true` | 流量监控：相对用户常态的突增，以及持续高流量。见[流量监控](#流量监控traffic_monitortrue)。可通过 `/settings` 在运行时切换 |
 | `TRAFFIC_SPIKE_FACTOR` | `10` | 当日流量需超过常态（14 天内有流量日的中位数）多少倍才算突增。`1.5..100`。可在 `/settings` 中修改 |
 | `TRAFFIC_SPIKE_MIN_GB` | `150` | 判定突增的当日最低流量，单位 GB。可在 `/settings` 中修改 |
 | `TRAFFIC_HEAVY_GB` | `200` | 当日流量达到此值即为高流量日，单位 GB。`0` 表示关闭该规则。可在 `/settings` 中修改 |
 | `TRAFFIC_HEAVY_DAYS` | `5` | 最近 7 天中需有多少个高流量日才发送持续高流量告警（`1..7`）。可在 `/settings` 中修改 |
 | `TRAFFIC_IGNORED_NODE_UUIDS` | — | 不计入流量的节点 UUID，逗号分隔（在 `IGNORED_NODE_UUIDS` 之外），例如本就以大流量为常态的节点 |
+
+**共用 HWID**
+
+| 参数 | 默认值 | 说明 |
+|----------|:---:|----------|
 | `SHARED_HWID_MONITOR` | `false` | 新设备的 HWID 已在其他账户上出现过时发送告警。参见[共用 HWID](#共用-hwidshared_hwid_monitortrue)。可通过 `/settings` 即时切换 |
 | `SHARED_HWID_SQUAD_UUIDS` | — | 内部分组 UUID，逗号分隔：只有这些分组中用户的新设备才会触发告警（例如试用分组）。匹配在所有用户中查找。留空表示检查所有用户。修改需重启 |
 | `SHARED_HWID_HISTORY_DAYS` | `30` | limiter 记住已见 HWID 设备的天数（`0..365`），用于发现已从面板删除的账户。`0` 表示不保存自己的历史，只与面板中仍存在的账户比较。参见[共用 HWID](#共用-hwidshared_hwid_monitortrue)。可在 `/settings` 中修改 |
-| `SHARED_HWID_TRAFFIC_LIMIT_MB` | `0` | 共用 HWID 告警中的新账户由 limiter 自动设置的流量限制（MB），例如 `100`。仅在设置了 `SHARED_HWID_SQUAD_UUIDS` 时生效。`0` 表示关闭。参见[流量限制](#流量限制shared_hwid_traffic_limit_mb)。可在 `/settings` 中修改 |
-| `HEALTH_ADDR` | — | HTTP 存活检查端点 `/healthz` 的监听地址（例如 `:8080`）。留空 = 禁用 |
-| `LOG_LEVEL` | `info` | 日志详细程度：`trace`、`debug`、`info`、`warn`、`error`。`info` 每轮检查输出一条摘要，并记录所有操作；`debug` 额外记录各 IP 的详情及 Telegram 通信详情。可通过 `/settings` 在运行时修改 |
-| `LOG_FORMAT` | `text` | `text` 便于人工阅读，`json` 用于日志采集器（Loki、ELK）。修改后需要重启 |
+| `SHARED_HWID_ACTION` | `none` | limiter 对共用 HWID 告警中的新账户执行的动作：`none`（或留空）表示只发送告警，`traffic_limit` 表示设置 `SHARED_HWID_TRAFFIC_LIMIT_MB` 流量限制，`remove_subscription` 表示从面板删除该用户。动作仅在设置了 `SHARED_HWID_SQUAD_UUIDS` 时可用。参见[共用 HWID 时的动作](#共用-hwid-时的动作shared_hwid_action)。可在 `/settings` 中修改 |
+| `SHARED_HWID_TRAFFIC_LIMIT_MB` | `100` | `SHARED_HWID_ACTION=traffic_limit` 使用的流量限制（MB），该模式下必须大于 0。参见[流量限制](#流量限制traffic_limit)。可在 `/settings` 中修改 |
 
 **通知中的 ASN**。如果 MaxMind 数据库可用，告警的 IP 列表中每个 IP 都会显示网络服务商（“网络服务商”列），Webhook 中带有 `asn` 和 `asn_org` 字段，“📡 检测到”一行则显示不同 ASN 的数量（`4 IP · 3 ASN`）。这些展示信息不影响限制逻辑——决策仅依据 IP/子网/ASN 数量。
 
@@ -291,7 +350,7 @@ limiter 每 5 分钟发出一次请求，从面板获取最新的 HWID 设备（
 - 与新账户 Telegram ID 相同的账户。那是同一个机器人客户的多个订阅；在真实面板上，这占共用 HWID 的一半以上。若有此类账户被隐藏，告警中会注明。
 - 白名单中的用户，无论在哪一方。
 
-告警发送到同一个聊天，按钮与设备超限告警相同，作用于新账户。告警中包含：
+告警发送到同一个聊天，按钮与设备超限告警相同，作用于新账户（删除订阅后，即 `SHARED_HWID_ACTION=remove_subscription` 时，没有按钮）。告警中包含：
 
 - 新账户：订阅状态、创建时间、分组；
 - 设备和应用、HWID；
@@ -324,16 +383,44 @@ limiter 每 5 分钟发出一次请求，从面板获取最新的 HWID 设备（
 
 需要 `hwid-user-devices:list` 权限；没有该权限时，limiter 只会记录一次警告并跳过轮询。
 
-#### 流量限制（`SHARED_HWID_TRAFFIC_LIMIT_MB`）
+#### 共用 HWID 时的动作（`SHARED_HWID_ACTION`）
 
-告警可以附带一个动作：设置 `SHARED_HWID_TRAFFIC_LIMIT_MB=100` 后，limiter 会在发送告警前自动为新账户设置 100 MB 的流量限制（`PATCH /api/users`，`trafficLimitBytes`）。这样重复领取的试用几乎没有用处，客户会看到流量已用完，并可以购买订阅。
+告警可以附带一个针对新账户的动作。limiter 在发送告警前自动执行，告警中有一行显示结果：
 
-- 仅在设置了 `SHARED_HWID_SQUAD_UUIDS` 时生效，即只针对试用分组。没有过滤时只发送告警，否则可能误限付费客户。
+| 值 | 效果 |
+|---|---|
+| `none`（或留空，默认） | 只发送告警 |
+| `traffic_limit` | 为新账户设置 `SHARED_HWID_TRAFFIC_LIMIT_MB` 流量限制，见[下文](#流量限制traffic_limit) |
+| `remove_subscription` | 从面板删除该用户，见[下文](#删除订阅remove_subscription) |
+
+两种动作的共同规则：
+
+- 必须设置 `SHARED_HWID_SQUAD_UUIDS`，即按试用分组过滤。否则 limiter 不会启动，`/settings` 也不允许选择动作，以免影响付费客户。
+- 执行动作前，limiter 会重新从面板读取该用户。如果账户已不在这些分组中（例如客户刚刚付费），则跳过动作，只发送普通告警，并写入日志。
+- 相同 Telegram ID 的账户和白名单用户不算匹配（见上文），因此动作不会影响它们。
+- 与告警一样，每对账户只执行一次动作。
+- 以前只需设置 `SHARED_HWID_TRAFFIC_LIMIT_MB` 即可限制流量。现在没有 `SHARED_HWID_ACTION=traffic_limit` 就不会限制；如果设置了限制但未设置动作，limiter 会在启动时记录警告。
+
+#### 流量限制（`traffic_limit`）
+
+设置 `SHARED_HWID_ACTION=traffic_limit` 和 `SHARED_HWID_TRAFFIC_LIMIT_MB=100` 后，limiter 会自动为新账户设置 100 MB 的流量限制（`PATCH /api/users`，`trafficLimitBytes`）。这样重复领取的试用几乎没有用处，客户会看到流量已用完，并可以购买订阅。
+
 - 限制是绝对值。如果已用流量超过该值，面板会将账户转为 `LIMITED`。低于设定值的限制不会被提高，告警中显示“未修改：限制已为 …”。
 - 不修改重置策略（`trafficLimitStrategy`）。如果试用套餐每天重置，则每天都可使用 100 MB。
 - 之前的限制保存在 `hwid:traffic:{id}` 中 30 天。告警中的“📶 恢复流量”按钮会将其恢复，并在之前的限制足够时解除 `LIMITED`。如果在此期间面板或机器人已修改限制（例如客户已付费），按钮不做任何更改。执行其他操作后按钮仍保留在告警中。
 - 如果面板未接受修改，告警仍会发送，并标注“限制失败”。
 - 销售订阅的机器人不知道流量已被限制。购买时机器人通常会重新设置套餐限制，并把流量包加到面板中的当前限制上。请确认您的机器人也是这样处理的。
+
+#### 删除订阅（`remove_subscription`）
+
+设置 `SHARED_HWID_ACTION=remove_subscription` 后，limiter 会从面板删除新账户（`DELETE /api/users/{id}`）。此操作**不可撤销**：面板会连同设备和历史一起删除该用户，只能重新创建。
+
+- 告警中显示“🗑 订阅：已从面板删除”，没有按钮，因为已无可操作的对象。这种告警不显示状态和订阅链接。如果面板对删除请求返回 404，limiter 会再次查询该用户，只有确实不存在时才视为已删除。
+- 如果所有匹配账户的 Telegram ID 都未知（这类账户只存在于首次启用时从面板填充的历史中），则不删除订阅。这可能是同一客户，因此改为发送带按钮的普通告警，并标注“未删除：匹配账户的 Telegram ID 未知”。
+- 如果面板未接受删除，告警仍会发送，标注“删除失败”，并带有常规按钮，以便手动停用账户。
+- 当 `SHARED_HWID_HISTORY_DAYS` 大于 0 时，已删除的账户仍保留在 limiter 的 HWID 历史中，因此同一设备上的下一个试用也会被发现并删除。为 `0` 时没有自己的历史，删除后就无法再找到该账户。
+- 如果删除后告警发送失败，limiter 会在每次轮询时重试，最长一天。重试保存在内存中，重启后丢失；删除操作始终会以 `userID` 和 `username` 记录在日志中。
+- 销售订阅的机器人不知道订阅已被删除。请检查客户再次打开机器人或尝试为已删除的订阅付款时，机器人如何处理。
 
 ### 手动模式（`ACTION_MODE=manual`）
 

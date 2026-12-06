@@ -93,7 +93,6 @@ func (d *DBResolver) Lookup(ipStr string) (ASNInfo, bool) {
 		return ASNInfo{}, false
 	}
 	ipStr = strings.TrimSpace(ipStr)
-	// The panel can return IPv6 in bracketed host notation without a port.
 	bracketed := strings.HasPrefix(ipStr, "[") && strings.HasSuffix(ipStr, "]")
 	if bracketed {
 		ipStr = ipStr[1 : len(ipStr)-1]

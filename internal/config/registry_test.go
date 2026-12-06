@@ -43,6 +43,10 @@ func TestRegistry_EveryFieldIsFullyWired(t *testing.T) {
 	}
 }
 
+var registryEnvFor = map[string]map[string]string{
+	"SHARED_HWID_ACTION": {"SHARED_HWID_SQUAD_UUIDS": "47efc25d-9988-47c5-9a79-2c6a5b4add22"},
+}
+
 func TestRegistry_AllowedValuesPassFullValidation(t *testing.T) {
 	for _, f := range Registry() {
 		if len(f.Allowed) == 0 {
@@ -52,6 +56,9 @@ func TestRegistry_AllowedValuesPassFullValidation(t *testing.T) {
 			t.Run(f.Key+"="+v, func(t *testing.T) {
 				clearEnv()
 				setRequiredEnv()
+				for k, val := range registryEnvFor[f.Key] {
+					t.Setenv(k, val)
+				}
 
 				if err := ValidateRaw(f.Key, v); err != nil {
 					t.Fatalf("ValidateRaw отклонил допустимое значение: %v", err)

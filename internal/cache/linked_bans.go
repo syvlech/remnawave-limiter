@@ -63,7 +63,6 @@ func (c *Cache) updateIndividualRestoreTimer(ctx context.Context, userID int64, 
 		formatUserID(userID), due, prefixLinkedBanMembers, prefixRestoreAttempts, linkedRestoreMemberPrefix).Err()
 }
 
-// Group IDs are negative to distinguish them from subscription IDs.
 func (c *Cache) NextLinkedBanID(ctx context.Context) (int64, error) {
 	return c.client.Decr(ctx, keyLinkedBanSequence).Result()
 }

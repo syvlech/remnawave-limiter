@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/linkedban"
 )
 
 func TestRestoreUser(t *testing.T) {
@@ -218,4 +220,50 @@ func TestRestoreExpired(t *testing.T) {
 			t.Error("при сбое очереди никого включать нельзя")
 		}
 	})
+}
+
+func TestRestoreUserReleasesLockBeforeNotice(t *testing.T) {
+	cases := []struct {
+		name string
+		prep func(h *harness)
+	}{
+		{name: "успешное восстановление", prep: func(h *harness) {}},
+		{name: "попытки исчерпаны", prep: func(h *harness) {
+			h.store.attempts[42] = maxRestoreAttempts - 1
+			h.panel.failOn("EnableUser", errors.New("panel 500"))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.m.bans = linkedban.New(nil, nil)
+			tc.prep(h)
+
+			checked := false
+			h.bot.hook = func(method string) {
+				if method != "SendMessage" {
+					return
+				}
+				checked = true
+				ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+				defer cancel()
+				unlock, err := h.m.bans.Lock(ctx)
+				if err != nil {
+					t.Errorf("замок должен быть отпущен до отправки уведомления: %v", err)
+					return
+				}
+				unlock()
+			}
+			h.m.restoreUser(context.Background(), "42", h.store.lease)
+
+			if !checked || len(h.store.completed) != 1 {
+				t.Fatalf("уведомление отправлено: %v, завершений: %d", checked, len(h.store.completed))
+			}
+			unlock, err := h.m.bans.Lock(context.Background())
+			if err != nil {
+				t.Fatalf("замок остался занят: %v", err)
+			}
+			unlock()
+		})
+	}
 }

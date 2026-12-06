@@ -68,7 +68,8 @@ If you want the token to hold only what limiter actually calls:
 | `hwid-user-devices:list-by-user` | `GET /api/hwid/devices/{userId}` | the "HWID devices" block in alerts; optional |
 | `bandwidth-stats:node-usage` | `POST /api/bandwidth-stats/nodes/usage` | traffic monitoring (`TRAFFIC_MONITOR`); optional |
 | `hwid-user-devices:list` | `GET /api/hwid/devices` | shared HWID search (`SHARED_HWID_MONITOR`); optional |
-| part of `users:*` | `PATCH /api/users` | traffic limit on a shared HWID (`SHARED_HWID_TRAFFIC_LIMIT_MB`) and the “Restore traffic” button; optional |
+| part of `users:*` | `PATCH /api/users` | traffic limit on a shared HWID (`SHARED_HWID_ACTION=traffic_limit`) and the “Restore traffic” button; optional |
+| part of `users:*` | `DELETE /api/users/{id}` | subscription deletion on a shared HWID (`SHARED_HWID_ACTION=remove_subscription`); optional |
 
 Read access is enough for nodes: `nodes:*` would also grant write access (restarting and disabling nodes, editing profiles and inbounds), which limiter does not need.
 
@@ -124,64 +125,122 @@ docker compose logs -f limiter                # verify
 
 All settings via `.env` or environment variables.
 
+**Remnawave panel**
+
 | Parameter | Default | Description |
 |-----------|:---:|-----------|
 | `REMNAWAVE_API_URL` | **required** | Remnawave panel address |
 | `REMNAWAVE_API_TOKEN` | **required** | API token (generated in the panel) |
 | `REMNAWAVE_COOKIES` | — | Additional cookie auth. Format: `key=value` separated by `;` (e.g. `cf_clearance=abc; session=xyz`). For panels behind Cloudflare/WAF |
 | `REMNAWAVE_HEADERS` | — | Additional HTTP headers sent with every API request. Format: `Name: Value` separated by `;` (e.g. `X-Api-Key: secret123; X-Custom-Header: value`). A `;` inside parentheses does not split headers (a User-Agent can be written as is); elsewhere escape it as `\;`. For panels behind a proxy/Cloudflare/protection |
+
+**Telegram**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `TELEGRAM_BOT_TOKEN` | **required** | Bot token from @BotFather |
 | `TELEGRAM_CHAT_ID` | **required** | Chat/channel/group ID for alerts |
-| `TELEGRAM_ADMIN_IDS` | **required** | Admin IDs (comma-separated); only they can press buttons |
 | `TELEGRAM_THREAD_ID` | — | Thread/topic ID in a supergroup |
+| `TELEGRAM_ADMIN_IDS` | **required** | Admin IDs (comma-separated); only they can press buttons |
 | `TELEGRAM_PROXY` | — | Proxy for the Telegram API. Schemes: `http`, `https`, `socks5`, `socks5h`. Format: `scheme://[user:pass@]host:port` |
+
+**General: language, time zone, storage, logs**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
+| `LANGUAGE` | `ru` | Interface language: `ru`, `en` or `zh` |
+| `TIMEZONE` | `UTC` | Timezone for alert timestamps (e.g. `Europe/Moscow`) |
+| `REDIS_URL` | `redis://redis:6379` | Redis address |
+| `LOG_LEVEL` | `info` | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`. At `info` — one summary line per check cycle plus every action taken; `debug` adds the per-IP breakdown and Telegram transport details. Changeable at runtime via `/settings` |
+| `LOG_FORMAT` | `text` | `text` for humans, `json` for log shippers (Loki, ELK). Restart required to change |
+| `HEALTH_ADDR` | — | Address of the HTTP liveness endpoint `/healthz` (e.g. `:8080`). Empty = disabled |
+
+**Connection check: polling, sources, exclusions**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `CHECK_INTERVAL` | `60` | Check interval (sec) |
 | `ACTIVE_IP_WINDOW` | `120` | IP is active if `lastSeen` < this value (sec) |
-| `TOLERANCE` | `0` | Fixed allowed excess over the limit. Limit 3 + tolerance 1 → reaction at 5+ |
-| `TOLERANCE_MULTIPLIER` | `0` | Proportional tolerance: `TOLERANCE + floor(limit × multiplier)`. 0 disables. Allowed `0..100` |
-| `COOLDOWN` | `300` | Cooldown between alerts per user (sec) |
 | `USER_CACHE_TTL` | `600` | User data cache TTL (sec) |
-| `DEFAULT_DEVICE_LIMIT` | `0` | Limit when `hwidDeviceLimit` is unset. 0 = no limit |
-| `ACTION_MODE` | `manual` | `manual` — alert with buttons; `auto` — auto-disable subscription |
-| `AUTO_DISABLE_DURATION` | `15` | Temporary disable duration (min). 0 = permanent. In `manual` adds a button, in `auto` sets auto-restore time |
-| `LINKED_SUBSCRIPTIONS` | `false` | Apply limiter bans to subscriptions that share a base username |
-| `LINKED_SUBSCRIPTION_SUFFIXES` | — | Comma-separated username suffixes, e.g. `_addsub,_pro` |
-| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | Require matching Telegram IDs when discovering linked subscriptions |
-| `AUTO_NOTIFY_SOFT` | `false` | `auto` only. Excess **within tolerance** (`limit < devices <= limit+TOLERANCE`) triggers an informational alert with no ban. Ban only above `limit+TOLERANCE`. The tolerance here is the full one: `TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
-| `WEBHOOK_URL` | — | URL for webhooks on violations (POST JSON). Empty = disabled |
-| `WEBHOOK_SECRET` | — | Webhook secret for the HMAC-SHA256 signatures `X-Signature` (body) and `X-Signature-V2` (`<X-Timestamp>.<body>`). See [Webhook](#webhook) (optional) |
-| `WEBHOOK_SECRET_HEADER` | `true` | Whether to send the raw secret in the `X-Webhook-Secret` header. Kept for compatibility; turn it off if the receiver verifies the signature |
-| `WHITELIST_USER_IDS` | — | Numeric user IDs to exclude from checks (comma-separated). UUIDs used before version 4.0 do not work here |
 | `IGNORED_NODE_UUIDS` | — | Node UUIDs skipped during IP collection (not in reports or decisions). For technical/test nodes |
 | `IP_WHITELIST` | — | IPs and/or CIDR subnets (comma-separated) excluded from counting. Drops node/bridge/relay IPs. IPv4/IPv6. Example: `203.0.113.5,10.0.0.0/8,2001:db8::/32` |
-| `IGNORE_DURATION` | `0` | TTL of the "Ignore" button action (min). `0` = permanent. `> 0` = temporary whitelist with TTL |
-| `VIOLATION_THRESHOLD` | `3` | Violations required before action. 1 = instant reaction |
-| `VIOLATION_THRESHOLD_WINDOW` | `3600` | Violation counting window (sec). Must exceed `(VIOLATION_THRESHOLD − 1) × (COOLDOWN + CHECK_INTERVAL)`, otherwise the threshold is unreachable and the config is rejected |
+| `WHITELIST_USER_IDS` | — | Numeric user IDs to exclude from checks (comma-separated). UUIDs used before version 4.0 do not work here |
+
+**Device limit and tolerance**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
+| `DEFAULT_DEVICE_LIMIT` | `0` | Limit when `hwidDeviceLimit` is unset. 0 = no limit |
+| `TOLERANCE` | `0` | Fixed allowed excess over the limit. Limit 3 + tolerance 1 → reaction at 5+ |
+| `TOLERANCE_MULTIPLIER` | `0` | Proportional tolerance: `TOLERANCE + floor(limit × multiplier)`. 0 disables. Allowed `0..100` |
+
+**Device counting: subnets and ASN (MaxMind)**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `SUBNET_GROUPING` | `false` | Group IPv4 by `/SUBNET_PREFIX_V4` — counts subnets instead of IPs (reduces CGNAT false positives). IPv6 is per-IP |
 | `SUBNET_PREFIX_V4` | `24` | IPv4 prefix length (8..32). 24 is standard; 16 suits mobile-heavy audiences. When `SUBNET_GROUPING=true` |
 | `ASN_GROUPING` | `false` | Count unique ASN providers instead of IPs/subnets — strongest signal against sharing. Each IP without an ASN counts as its own group. Takes priority over `SUBNET_GROUPING`. Requires the MaxMind ASN database |
-| `ASN_DATABASE_PATH` | `./geoip/GeoLite2-ASN.mmdb` | Path to `GeoLite2-ASN.mmdb`. Directory is created automatically. Override only for non-standard layouts |
 | `MAXMIND_LICENSE_KEY` | — | MaxMind key. If set, the missing database is downloaded on startup + refreshed in the background. [Register](https://www.maxmind.com/en/geolite2/signup) |
+| `ASN_DATABASE_PATH` | `./geoip/GeoLite2-ASN.mmdb` | Path to `GeoLite2-ASN.mmdb`. Directory is created automatically. Override only for non-standard layouts |
 | `MAXMIND_UPDATE_INTERVAL` | `168h` | Auto-refresh interval (min `1h`). Only when `MAXMIND_LICENSE_KEY` is set |
-| `REDIS_URL` | `redis://redis:6379` | Redis address |
-| `TIMEZONE` | `UTC` | Timezone for alert timestamps (e.g. `Europe/Moscow`) |
-| `LANGUAGE` | `ru` | Interface language: `ru`, `en` or `zh` |
+
+**Violations and actions**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
+| `COOLDOWN` | `300` | Cooldown between alerts per user (sec) |
+| `VIOLATION_THRESHOLD` | `3` | Violations required before action. 1 = instant reaction |
+| `VIOLATION_THRESHOLD_WINDOW` | `3600` | Violation counting window (sec). Must exceed `(VIOLATION_THRESHOLD − 1) × (COOLDOWN + CHECK_INTERVAL)`, otherwise the threshold is unreachable and the config is rejected |
+| `ACTION_MODE` | `manual` | `manual` — alert with buttons; `auto` — auto-disable subscription |
+| `AUTO_DISABLE_DURATION` | `15` | Temporary disable duration (min). 0 = permanent. In `manual` adds a button, in `auto` sets auto-restore time |
+| `AUTO_NOTIFY_SOFT` | `false` | `auto` only. Excess **within tolerance** (`limit < devices <= limit+TOLERANCE`) triggers an informational alert with no ban. Ban only above `limit+TOLERANCE`. The tolerance here is the full one: `TOLERANCE + floor(limit × TOLERANCE_MULTIPLIER)` |
+| `IGNORE_DURATION` | `0` | TTL of the "Ignore" button action (min). `0` = permanent. `> 0` = temporary whitelist with TTL |
+
+**Linked subscriptions**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
+| `LINKED_SUBSCRIPTIONS` | `false` | Apply limiter bans to subscriptions that share a base username |
+| `LINKED_SUBSCRIPTION_SUFFIXES` | — | Comma-separated username suffixes, e.g. `_addsub,_pro` |
+| `LINKED_SUBSCRIPTIONS_MATCH_TELEGRAM_ID` | `false` | Link subscriptions only when both have the same Telegram ID. With `false` an account is linked by its name alone: anyone who can pick a username like `<victim>_addsub` can get the victim's subscription banned, so turn it on unless usernames are assigned only by you. Whitelisted users are never disabled as linked ones |
+
+**Reports and notices**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `DAILY_REPORT` | `true` | Daily violation report to the chat (top violators + counts). Toggleable at runtime via `/settings` |
 | `DAILY_REPORT_TIME` | `21:00` | Local time to send the report (`HH:MM`, in `TIMEZONE`). Restart required to change |
 | `UPDATE_CHECK` | `true` | Once a day, check GitHub for a new version and announce it in the chat, once per version. See [Update check](#update-check-update_checktrue). Toggleable at runtime via `/settings` |
+
+**Webhook**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
+| `WEBHOOK_URL` | — | URL for webhooks on violations (POST JSON). Empty = disabled |
+| `WEBHOOK_SECRET` | — | Webhook secret for the HMAC-SHA256 signatures `X-Signature` (body) and `X-Signature-V2` (`<X-Timestamp>.<body>`). See [Webhook](#webhook) (optional) |
+| `WEBHOOK_SECRET_HEADER` | `true` | Whether to send the raw secret in the `X-Webhook-Secret` header. Kept for compatibility; turn it off if the receiver verifies the signature |
+
+**Traffic monitoring**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `TRAFFIC_MONITOR` | `true` | Traffic monitoring: spikes against the user's usual volume and persistently high traffic. See [Traffic monitoring](#traffic-monitoring-traffic_monitortrue). Toggleable at runtime via `/settings` |
 | `TRAFFIC_SPIKE_FACTOR` | `10` | How many times a day's traffic must exceed the usual volume (median of the days with traffic over 14 days) to count as a spike. `1.5..100`. Editable in `/settings` |
 | `TRAFFIC_SPIKE_MIN_GB` | `150` | Minimum daily traffic for a spike, GB. Editable in `/settings` |
 | `TRAFFIC_HEAVY_GB` | `200` | Daily traffic from which a day counts as heavy, GB. `0` turns the rule off. Editable in `/settings` |
 | `TRAFFIC_HEAVY_DAYS` | `5` | How many heavy days out of the last 7 trigger the persistently high traffic alert (`1..7`). Editable in `/settings` |
 | `TRAFFIC_IGNORED_NODE_UUIDS` | — | Comma-separated node UUIDs whose traffic is not counted (on top of `IGNORED_NODE_UUIDS`), for example nodes where heavy traffic is normal |
+
+**Shared HWID**
+
+| Parameter | Default | Description |
+|-----------|:---:|-----------|
 | `SHARED_HWID_MONITOR` | `false` | Alert when a new device's HWID has already been seen on another account. See [Shared HWID](#shared-hwid-shared_hwid_monitortrue). Can be toggled at runtime via `/settings` |
 | `SHARED_HWID_SQUAD_UUIDS` | — | Comma-separated internal squad UUIDs: only new devices of users in these squads trigger an alert (for example, the trial squad). Matches are searched among all users. Empty means every user is checked. Restart required |
 | `SHARED_HWID_HISTORY_DAYS` | `30` | How many days the limiter remembers the HWID devices it has seen (`0..365`), to find accounts already deleted from the panel. `0` means no history of its own: only accounts still in the panel are compared. See [Shared HWID](#shared-hwid-shared_hwid_monitortrue). Can be changed in `/settings` |
-| `SHARED_HWID_TRAFFIC_LIMIT_MB` | `0` | Traffic limit in MB that the limiter sets itself on the new account of a shared-HWID alert, e.g. `100`. Works only when `SHARED_HWID_SQUAD_UUIDS` is set. `0` = off. See [Traffic limit](#traffic-limit-shared_hwid_traffic_limit_mb). Can be changed in `/settings` |
-| `HEALTH_ADDR` | — | Address of the HTTP liveness endpoint `/healthz` (e.g. `:8080`). Empty = disabled |
-| `LOG_LEVEL` | `info` | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`. At `info` — one summary line per check cycle plus every action taken; `debug` adds the per-IP breakdown and Telegram transport details. Changeable at runtime via `/settings` |
-| `LOG_FORMAT` | `text` | `text` for humans, `json` for log shippers (Loki, ELK). Restart required to change |
+| `SHARED_HWID_ACTION` | `none` | What the limiter does to the new account of a shared-HWID alert: `none` (or empty) — alert only, `traffic_limit` — sets the `SHARED_HWID_TRAFFIC_LIMIT_MB` traffic limit, `remove_subscription` — deletes the user from the panel. The actions work only when `SHARED_HWID_SQUAD_UUIDS` is set. See [Action on shared HWID](#action-on-shared-hwid-shared_hwid_action). Can be changed in `/settings` |
+| `SHARED_HWID_TRAFFIC_LIMIT_MB` | `100` | Traffic limit in MB for `SHARED_HWID_ACTION=traffic_limit`. Must be above 0 in that mode. See [Traffic limit](#traffic-limit-traffic_limit). Can be changed in `/settings` |
 
 **ASN in alerts.** When the MaxMind database is available, each IP in the alert's IP list shows its provider (the “Provider” column), webhooks carry the `asn` and `asn_org` fields, and the “📡 Detected” row shows the unique ASN count (`4 IP · 3 ASN`). It never affects the limiting logic — decisions use IP/subnet/ASN counts only.
 
@@ -291,7 +350,7 @@ With `SHARED_HWID_HISTORY_DAYS=0` there is no history of its own: the limiter co
 - Accounts with the same Telegram ID as the new one. That is one bot customer with several subscriptions; on a real panel this covers more than half of the shared HWIDs. The alert says so when such accounts are hidden.
 - Whitelisted users, on either side.
 
-The alert goes to the same chat with the same buttons as the device-limit alert, and the buttons act on the new account. The alert shows:
+The alert goes to the same chat with the same buttons as the device-limit alert, and the buttons act on the new account (after a deletion, `SHARED_HWID_ACTION=remove_subscription`, there are no buttons). The alert shows:
 
 - the new account: subscription status, when it was created, squads;
 - the device and app, the HWID;
@@ -324,16 +383,44 @@ Pick the retention to match how soon people come back for another trial.
 
 It needs the `hwid-user-devices:list` scope; without it the limiter logs one warning and skips the polls.
 
-#### Traffic limit (`SHARED_HWID_TRAFFIC_LIMIT_MB`)
+#### Action on shared HWID (`SHARED_HWID_ACTION`)
 
-The alert can come with an action: with `SHARED_HWID_TRAFFIC_LIMIT_MB=100` the limiter itself sets a 100 MB traffic limit on the new account (`PATCH /api/users`, `trafficLimitBytes`) right before the alert is sent. A repeated trial is then nearly useless, and the customer sees that the traffic has run out and can buy a subscription.
+The alert can come with an action on the new account. The limiter takes it itself right before the alert is sent, and the alert has a row with the result:
 
-- It works only when `SHARED_HWID_SQUAD_UUIDS` is set, that is, for the trial squad. Without the filter only the alert is sent, because a paying customer could be cut otherwise.
+| Value | What happens |
+|---|---|
+| `none` (or empty, the default) | alert only |
+| `traffic_limit` | the new account gets the `SHARED_HWID_TRAFFIC_LIMIT_MB` traffic limit, see [below](#traffic-limit-traffic_limit) |
+| `remove_subscription` | the user is deleted from the panel, see [below](#subscription-deletion-remove_subscription) |
+
+Rules for both actions:
+
+- `SHARED_HWID_SQUAD_UUIDS` is required, that is, a filter on the trial squad. Without it the limiter does not start and `/settings` refuses the action, because a paying customer could be hit otherwise.
+- Before the action the limiter reads the user from the panel again. If the account is no longer in those squads (for example, the customer has just paid), the action is skipped, a plain alert is sent and the log gets a line.
+- Accounts with the same Telegram ID and whitelisted users never count as a match (see above), so the action never touches them.
+- Like the alert, the action happens once per pair of accounts.
+- Previously `SHARED_HWID_TRAFFIC_LIMIT_MB` alone turned the cut on. Now traffic is not cut without `SHARED_HWID_ACTION=traffic_limit`; if the limit is set and the action is not, the limiter logs a warning at startup.
+
+#### Traffic limit (`traffic_limit`)
+
+With `SHARED_HWID_ACTION=traffic_limit` and `SHARED_HWID_TRAFFIC_LIMIT_MB=100` the limiter itself sets a 100 MB traffic limit on the new account (`PATCH /api/users`, `trafficLimitBytes`). A repeated trial is then nearly useless, and the customer sees that the traffic has run out and can buy a subscription.
+
 - The limit is absolute. If more has already been used, the panel moves the account to `LIMITED`. A limit below the configured one is never raised, and the alert says “left alone: the limit is already …”.
 - The reset strategy (`trafficLimitStrategy`) is not changed. If the trial plan resets daily, the 100 MB are available every day.
 - The previous limit is kept in `hwid:traffic:{id}` for 30 days. The “📶 Restore traffic” button in the alert puts it back and lifts `LIMITED` when the previous limit is enough. If the limit was changed in the panel or by the bot meanwhile (for example, the customer paid), the button changes nothing. The button stays in the alert after other actions.
 - If the panel rejects the change, the alert still goes out, marked “could not be limited”.
 - A bot that sells subscriptions does not know about the cut. On a purchase a bot usually sets the plan's limit again and adds a traffic package to the panel's current limit. Check that your bot does the same.
+
+#### Subscription deletion (`remove_subscription`)
+
+With `SHARED_HWID_ACTION=remove_subscription` the limiter deletes the new account from the panel (`DELETE /api/users/{id}`). This **cannot be undone**: the panel deletes the user along with their devices and history, and the only way back is to create it again.
+
+- The alert has the row “🗑 Subscription: deleted from the panel” and no buttons, since there is nothing left to act on. Such an alert shows no status and no subscription link. If the panel answers the deletion with 404, the limiter reads the user again and counts the subscription as deleted only if it is really gone.
+- The subscription is not deleted when the Telegram ID of every matched account is unknown (such accounts exist only in the history filled from the panel on first start). It may be the same customer, so a plain alert with buttons comes instead, marked “not deleted: the Telegram ID of the matched accounts is unknown”.
+- If the panel rejects the deletion, the alert goes out marked “could not be deleted” and with the usual buttons, so the account can be disabled by hand.
+- With `SHARED_HWID_HISTORY_DAYS` above 0 the deleted account stays in the limiter's HWID history, so the next trial from the same device is found and deleted too. With `0` there is no history of its own, and the deleted account cannot be found any more.
+- If the alert cannot be sent after the deletion, the limiter retries it on every poll for up to a day. The retries live in memory and are lost on restart; the deletion is always in the log with `userID` and `username`.
+- A bot that sells subscriptions does not know about the deletion. Check how it behaves when the customer opens it again or tries to pay for the deleted subscription.
 
 ### Manual mode (`ACTION_MODE=manual`)
 

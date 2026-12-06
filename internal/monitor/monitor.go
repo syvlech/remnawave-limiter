@@ -1012,14 +1012,16 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 		logger = m.logger.WithField("groupID", targetID)
 	}
 
+	unlock := func() {}
 	if m.bans != nil {
-		unlock, err := m.bans.Lock(ctx)
+		release, err := m.bans.Lock(ctx)
 		if err != nil {
 			m.releaseRestore(ctx, member, lease)
 			return
 		}
-		defer unlock()
+		unlock = sync.OnceFunc(release)
 	}
+	defer unlock()
 	held, err := m.cache.RestoreLeaseHeld(ctx, member, lease)
 	if err != nil {
 		logger.WithError(err).Error(i18n.T("log.restore_expired_failed"))
@@ -1066,6 +1068,10 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 
 		logger.WithError(err).WithField("attempts", attempts).Error(i18n.T("log.restore_exhausted"))
 		m.completeRestore(ctx, member, lease)
+		if resetErr := m.cache.ResetRestoreAttempts(ctx, member); resetErr != nil {
+			logger.WithError(resetErr).Debug(i18n.T("log.restore_attempts_reset_failed"))
+		}
+		unlock()
 
 		notice := fmt.Sprintf(i18n.T("restore.failed"), targetID)
 		if linked {
@@ -1074,9 +1080,6 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 		if sendErr := m.bot.SendMessage(ctx, notice); sendErr != nil {
 			m.logger.WithError(sendErr).Error(i18n.T("log.restore_failure_notice_failed"))
 		}
-		if resetErr := m.cache.ResetRestoreAttempts(ctx, member); resetErr != nil {
-			logger.WithError(resetErr).Debug(i18n.T("log.restore_attempts_reset_failed"))
-		}
 		return
 	}
 
@@ -1084,6 +1087,7 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 	if err := m.cache.ResetRestoreAttempts(ctx, member); err != nil {
 		logger.WithError(err).Debug(i18n.T("log.restore_attempts_reset_failed"))
 	}
+	unlock()
 
 	notice := fmt.Sprintf(i18n.T("restore.message"), targetID)
 	logKey := "log.user_restored"

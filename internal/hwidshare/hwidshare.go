@@ -47,6 +47,7 @@ type Panel interface {
 	FindHWIDDevices(ctx context.Context, hwid string, size int) ([]api.HWIDDevice, error)
 	GetUserByID(ctx context.Context, userID int64) (*api.UserData, error)
 	SetTrafficLimit(ctx context.Context, userID int64, limitBytes int64, activate bool) error
+	DeleteUser(ctx context.Context, userID int64) error
 }
 
 type Users interface {
@@ -63,6 +64,7 @@ type Store interface {
 	GetHWIDReported(ctx context.Context, userID int64) (map[int64]bool, error)
 	MarkHWIDReported(ctx context.Context, userID int64, others []int64, ttl time.Duration) error
 	UnmarkHWIDReported(ctx context.Context, userID int64, others []int64) error
+	ForgetUser(ctx context.Context, userID int64) error
 	IsWhitelisted(ctx context.Context, userID int64) (bool, error)
 	GetTrafficCut(ctx context.Context, userID int64) (*cache.TrafficCut, error)
 	SaveTrafficCut(ctx context.Context, userID int64, cut cache.TrafficCut, ttl time.Duration) error
@@ -70,7 +72,7 @@ type Store interface {
 }
 
 type Notifier interface {
-	SendSharedHWIDAlert(ctx context.Context, text string, userID int64, disableDuration, ignoreDuration int, trafficRestore bool) error
+	SendSharedHWIDAlert(ctx context.Context, text string, userID int64, disableDuration, ignoreDuration int, buttons telegram.SharedHWIDButtons) error
 }
 
 type Monitor struct {
@@ -84,6 +86,7 @@ type Monitor struct {
 	now      func() time.Time
 
 	unavailableWarned atomic.Bool
+	unsent            map[int64]unsentAlert
 
 	firstDelay time.Duration
 	seedPause  time.Duration
@@ -93,7 +96,13 @@ func New(cfg *config.Provider, panel Panel, users Users, store Store, notifier N
 	return &Monitor{
 		cfg: cfg, panel: panel, users: users, store: store, notifier: notifier, logger: logger, location: loc,
 		now: time.Now, firstDelay: firstPollDelay, seedPause: seedPause,
+		unsent: map[int64]unsentAlert{},
 	}
+}
+
+type unsentAlert struct {
+	text  string
+	since time.Time
 }
 
 func (m *Monitor) Run(ctx context.Context) {
@@ -125,6 +134,7 @@ func (m *Monitor) Poll(ctx context.Context) {
 	cfg := m.cfg.Load()
 	now := m.now()
 	keep := retention(cfg)
+	m.resendUnsent(ctx, now)
 
 	state, err := m.store.GetHWIDState(ctx)
 	if err != nil {
@@ -342,7 +352,7 @@ func (m *Monitor) check(ctx context.Context, cfg *config.Config, d api.HWIDDevic
 		return outcomeDone
 	}
 
-	accounts, hidden, err := m.matches(ctx, d, user.TelegramID, retention(cfg))
+	accounts, hidden, known, err := m.matches(ctx, d, user.TelegramID, retention(cfg))
 	if err != nil {
 		return outcomePending
 	}
@@ -395,11 +405,14 @@ func (m *Monitor) check(ctx context.Context, cfg *config.Config, d api.HWIDDevic
 		m.logger.WithError(err).Warn(i18n.T("log.shared_hwid_store_failed"))
 		return outcomePending
 	}
-	alert.Traffic = m.limitTraffic(ctx, cfg, d.UserID, data)
+	buttons := m.act(ctx, cfg, d.UserID, data, known, &alert)
 	text := telegram.FormatSharedHWIDAlert(alert, m.location)
-	restore := alert.Traffic.State == telegram.TrafficLimited
-	if err := m.notifier.SendSharedHWIDAlert(ctx, text, d.UserID, cfg.AutoDisableDuration, cfg.IgnoreDuration, restore); err != nil {
+	if err := m.notifier.SendSharedHWIDAlert(ctx, text, d.UserID, cfg.AutoDisableDuration, cfg.IgnoreDuration, buttons); err != nil {
 		m.logger.WithError(err).WithField("userID", d.UserID).Error(i18n.T("log.shared_hwid_alert_failed"))
+		if alert.Removal == telegram.RemovalDone {
+			m.unsent[d.UserID] = unsentAlert{text: text, since: m.now()}
+			return outcomeDone
+		}
 		if err := m.store.UnmarkHWIDReported(context.WithoutCancel(ctx), d.UserID, news); err != nil {
 			m.logger.WithError(err).Warn(i18n.T("log.shared_hwid_store_failed"))
 		}
@@ -417,8 +430,81 @@ func (m *Monitor) check(ctx context.Context, cfg *config.Config, d api.HWIDDevic
 	return outcomeAlerted
 }
 
+func (m *Monitor) resendUnsent(ctx context.Context, now time.Time) {
+	ids := make([]int64, 0, len(m.unsent))
+	for id := range m.unsent {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		u := m.unsent[id]
+		if err := m.notifier.SendSharedHWIDAlert(ctx, u.text, id, 0, 0, telegram.SharedButtonsNone); err != nil {
+			if now.Sub(u.since) > staleAfter {
+				delete(m.unsent, id)
+				m.logger.WithError(err).WithField("userID", id).Error(i18n.T("log.shared_hwid_resend_dropped"))
+				continue
+			}
+			m.logger.WithError(err).WithField("userID", id).Warn(i18n.T("log.shared_hwid_alert_failed"))
+			return
+		}
+		delete(m.unsent, id)
+	}
+}
+
+func (m *Monitor) act(ctx context.Context, cfg *config.Config, userID int64, data *api.UserData, known bool, alert *telegram.SharedHWIDAlert) telegram.SharedHWIDButtons {
+	action := cfg.SharedHWIDAction
+	if action != config.SharedHWIDActionTrafficLimit && action != config.SharedHWIDActionRemove {
+		return telegram.SharedButtonsManual
+	}
+	if len(cfg.SharedHWIDSquadUUIDs) == 0 {
+		return telegram.SharedButtonsManual
+	}
+	if !inSquads(cfg.SharedHWIDSquadUUIDs, api.NewCachedUser(userID, data).SquadUUIDs) {
+		m.logger.WithFields(logrus.Fields{"userID": userID, "action": action}).Info(i18n.T("log.shared_hwid_action_skipped"))
+		return telegram.SharedButtonsManual
+	}
+	if action == config.SharedHWIDActionRemove {
+		if !known {
+			m.logger.WithField("userID", userID).Info(i18n.T("log.shared_hwid_remove_unverified"))
+			alert.Removal = telegram.RemovalSkipped
+			return telegram.SharedButtonsManual
+		}
+		alert.Removal = m.remove(ctx, userID, data)
+		if alert.Removal == telegram.RemovalDone {
+			return telegram.SharedButtonsNone
+		}
+		return telegram.SharedButtonsManual
+	}
+	alert.Traffic = m.limitTraffic(ctx, cfg, userID, data)
+	if alert.Traffic.State == telegram.TrafficLimited {
+		return telegram.SharedButtonsTrafficRestore
+	}
+	return telegram.SharedButtonsManual
+}
+
+func (m *Monitor) remove(ctx context.Context, userID int64, data *api.UserData) telegram.RemovalState {
+	if err := m.panel.DeleteUser(ctx, userID); err != nil {
+		if !api.IsNotFound(err) || !m.userGone(ctx, userID) {
+			m.logger.WithError(err).WithField("userID", userID).Error(i18n.T("log.shared_hwid_remove_failed"))
+			return telegram.RemovalFailed
+		}
+	}
+	if err := m.store.ForgetUser(context.WithoutCancel(ctx), userID); err != nil {
+		m.logger.WithError(err).Warn(i18n.T("log.shared_hwid_store_failed"))
+	}
+	m.logger.WithFields(logrus.Fields{
+		"userID": userID, "username": data.Username, "usedBytes": data.UsedTraffic(),
+	}).Warn(i18n.T("log.shared_hwid_removed"))
+	return telegram.RemovalDone
+}
+
+func (m *Monitor) userGone(ctx context.Context, userID int64) bool {
+	_, err := m.panel.GetUserByID(ctx, userID)
+	return api.IsNotFound(err)
+}
+
 func (m *Monitor) limitTraffic(ctx context.Context, cfg *config.Config, userID int64, data *api.UserData) telegram.TrafficCut {
-	if cfg.SharedHWIDTrafficMB <= 0 || len(cfg.SharedHWIDSquadUUIDs) == 0 {
+	if cfg.SharedHWIDTrafficMB <= 0 {
 		return telegram.TrafficCut{}
 	}
 	want := int64(cfg.SharedHWIDTrafficMB) * mib
@@ -482,18 +568,18 @@ type candidate struct {
 	record cache.HWIDRecord
 }
 
-func (m *Monitor) matches(ctx context.Context, d api.HWIDDevice, telegramID int64, keep time.Duration) ([]telegram.SharedAccount, int, error) {
+func (m *Monitor) matches(ctx context.Context, d api.HWIDDevice, telegramID int64, keep time.Duration) ([]telegram.SharedAccount, int, bool, error) {
 	live, err := m.panel.FindHWIDDevices(ctx, d.HWID, lookupSize)
 	if err != nil {
 		m.apiFailed(err)
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	var hist map[int64]cache.HWIDRecord
 	if keep > 0 {
 		hist, err = m.store.GetHWIDHistory(ctx, d.HWID)
 		if err != nil {
 			m.logger.WithError(err).Warn(i18n.T("log.shared_hwid_store_failed"))
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 	}
 	oldest := m.now().Add(-keep)
@@ -544,17 +630,19 @@ func (m *Monitor) matches(ctx context.Context, d api.HWIDDevice, telegramID int6
 
 	var out []telegram.SharedAccount
 	hidden := 0
+	known := false
 	for i, c := range list {
 		wl, err := m.store.IsWhitelisted(ctx, c.id)
 		if err != nil {
 			m.logger.WithError(err).Warn(i18n.T("log.shared_hwid_store_failed"))
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 		if wl {
 			continue
 		}
 		acc := telegram.SharedAccount{UserID: c.id, Username: c.record.Username, Seen: c.seen}
 		accTelegram := c.record.TelegramID
+		accKnown := c.record.Username != ""
 		if i < maxLookups {
 			u, err := m.panel.GetUserByID(ctx, c.id)
 			switch {
@@ -565,6 +653,7 @@ func (m *Monitor) matches(ctx context.Context, d api.HWIDDevice, telegramID int6
 				acc.Squads = api.SquadNames(u.ActiveInternalSquads)
 				acc.DeviceRemoved = !c.live
 				accTelegram = 0
+				accKnown = true
 				if u.TelegramID != nil {
 					accTelegram = *u.TelegramID
 				}
@@ -572,16 +661,19 @@ func (m *Monitor) matches(ctx context.Context, d api.HWIDDevice, telegramID int6
 				acc.Deleted = true
 			default:
 				m.logger.WithError(err).WithField("userID", c.id).Warn(i18n.T("log.shared_hwid_user_failed"))
-				return nil, 0, err
+				return nil, 0, false, err
 			}
 		}
 		if telegramID != 0 && accTelegram == telegramID {
 			hidden++
 			continue
 		}
+		if accKnown {
+			known = true
+		}
 		out = append(out, acc)
 	}
-	return out, hidden, nil
+	return out, hidden, known, nil
 }
 
 func (m *Monitor) apiFailed(err error) {

@@ -338,10 +338,13 @@ func (b *Bot) SendManualAlert(ctx context.Context, text string, userID int64, di
 	return b.sendMsg(ctx, richMsg{HTML: text, Rows: manualRows(userID, disableDuration, ignoreDuration)})
 }
 
-func (b *Bot) SendSharedHWIDAlert(ctx context.Context, text string, userID int64, disableDuration, ignoreDuration int, trafficRestore bool) error {
+func (b *Bot) SendSharedHWIDAlert(ctx context.Context, text string, userID int64, disableDuration, ignoreDuration int, buttons SharedHWIDButtons) error {
+	if buttons == SharedButtonsNone {
+		return b.sendMsg(ctx, richMsg{HTML: text})
+	}
 	text = b.withManualLinkedBanNote(ctx, text, userID)
 	rows := manualRows(userID, disableDuration, ignoreDuration)
-	if trafficRestore {
+	if buttons == SharedButtonsTrafficRestore {
 		rows = append([][]richButton{trafficRestoreRow(userID)}, rows...)
 	}
 	return b.sendMsg(ctx, richMsg{HTML: text, Rows: rows})

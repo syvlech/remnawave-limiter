@@ -17,6 +17,7 @@ import (
 	"github.com/remnawave/limiter/internal/api"
 	"github.com/remnawave/limiter/internal/cache"
 	"github.com/remnawave/limiter/internal/config"
+	"github.com/remnawave/limiter/internal/telegram"
 )
 
 const (
@@ -28,17 +29,32 @@ const (
 var squadNames = map[string]string{trialSquad: "Trial", paidSquad: "Cluster1"}
 
 type fakePanel struct {
-	devices   []api.HWIDDevice
-	users     map[int64]*api.UserData
-	userErr   map[int64]error
-	listErr   error
-	findErr   error
-	listCalls []int
-	listSizes []int
-	findCalls []string
-	userCalls []int64
-	limitErr  error
-	limits    []string
+	devices    []api.HWIDDevice
+	users      map[int64]*api.UserData
+	userErr    map[int64]error
+	listErr    error
+	findErr    error
+	listCalls  []int
+	listSizes  []int
+	findCalls  []string
+	userCalls  []int64
+	limitErr   error
+	limits     []string
+	deleteErr  error
+	deleteHook func()
+	deleted    []int64
+}
+
+func (p *fakePanel) DeleteUser(_ context.Context, id int64) error {
+	if p.deleteHook != nil {
+		p.deleteHook()
+	}
+	if p.deleteErr != nil {
+		return p.deleteErr
+	}
+	p.deleted = append(p.deleted, id)
+	p.removeUser(id)
+	return nil
 }
 
 func (p *fakePanel) SetTrafficLimit(_ context.Context, id int64, limit int64, activate bool) error {
@@ -162,6 +178,12 @@ type fakeStore struct {
 	expires       map[string]time.Time
 	unmarked      int
 	cuts          map[int64]cache.TrafficCut
+	forgotten     []int64
+}
+
+func (s *fakeStore) ForgetUser(_ context.Context, id int64) error {
+	s.forgotten = append(s.forgotten, id)
+	return nil
 }
 
 func (s *fakeStore) GetTrafficCut(_ context.Context, id int64) (*cache.TrafficCut, error) {
@@ -306,6 +328,7 @@ type sentAlert struct {
 	disable int
 	ignore  int
 	restore bool
+	buttons telegram.SharedHWIDButtons
 }
 
 type fakeNotifier struct {
@@ -313,11 +336,11 @@ type fakeNotifier struct {
 	err  error
 }
 
-func (n *fakeNotifier) SendSharedHWIDAlert(_ context.Context, text string, userID int64, disable, ignore int, restore bool) error {
+func (n *fakeNotifier) SendSharedHWIDAlert(_ context.Context, text string, userID int64, disable, ignore int, buttons telegram.SharedHWIDButtons) error {
 	if n.err != nil {
 		return n.err
 	}
-	n.sent = append(n.sent, sentAlert{text: text, userID: userID, disable: disable, ignore: ignore, restore: restore})
+	n.sent = append(n.sent, sentAlert{text: text, userID: userID, disable: disable, ignore: ignore, restore: buttons == telegram.SharedButtonsTrafficRestore, buttons: buttons})
 	return nil
 }
 
@@ -1026,6 +1049,12 @@ func TestPoll_StaleCacheRefetchesSquads(t *testing.T) {
 	}
 }
 
+func (h *harness) setAction(action string) {
+	cfg := *h.cfg.Load()
+	cfg.SharedHWIDAction = action
+	h.cfg.Store(&cfg)
+}
+
 func (h *harness) setTrafficMB(mb int) {
 	cfg := *h.cfg.Load()
 	cfg.SharedHWIDTrafficMB = mb
@@ -1034,6 +1063,7 @@ func (h *harness) setTrafficMB(mb int) {
 
 func trafficHarness(squads ...string) *harness {
 	h := newHarness(squads...)
+	h.setAction(config.SharedHWIDActionTrafficLimit)
 	h.setTrafficMB(100)
 	h.panel.addUser(1, "paid_user", 100, paidSquad)
 	h.panel.addDevice(hwidX, 1, testNow.Add(-48*time.Hour))
@@ -1123,5 +1153,214 @@ func TestPoll_TrafficRetryAfterSendFailureKeepsPrevious(t *testing.T) {
 	}
 	if len(h.notifier.sent) != 1 || !h.notifier.sent[0].restore || !strings.Contains(h.notifier.sent[0].text, "было без лимита") {
 		t.Errorf("повторный алерт показывает урезание и кнопку: %+v", h.notifier.sent)
+	}
+}
+
+func TestPoll_ActionNoneOnlyAlerts(t *testing.T) {
+	for _, action := range []string{"", config.SharedHWIDActionNone} {
+		h := trafficHarness(trialSquad)
+		h.setAction(action)
+		h.poll(5 * time.Minute)
+		if len(h.panel.limits) != 0 || len(h.panel.deleted) != 0 {
+			t.Errorf("действие %q: аккаунт не трогается, лимиты %v, удаления %v", action, h.panel.limits, h.panel.deleted)
+		}
+		if len(h.notifier.sent) != 1 || h.notifier.sent[0].buttons != telegram.SharedButtonsManual {
+			t.Errorf("действие %q: обычный алерт с кнопками: %+v", action, h.notifier.sent)
+		}
+	}
+}
+
+func removeHarness(squads ...string) *harness {
+	h := trafficHarness(squads...)
+	h.setAction(config.SharedHWIDActionRemove)
+	return h
+}
+
+func TestPoll_RemoveSubscription(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.poll(5 * time.Minute)
+
+	if len(h.panel.deleted) != 1 || h.panel.deleted[0] != 2 {
+		t.Fatalf("удаляется только новый пробный аккаунт: %v\n%s", h.panel.deleted, h.logs.String())
+	}
+	if len(h.panel.limits) != 0 {
+		t.Errorf("при удалении лимит трафика не ставится: %v", h.panel.limits)
+	}
+	if len(h.notifier.sent) != 1 {
+		t.Fatalf("ожидался один алерт: %+v", h.notifier.sent)
+	}
+	a := h.notifier.sent[0]
+	if a.buttons != telegram.SharedButtonsNone {
+		t.Errorf("алерт об удалённой подписке приходит без кнопок: %+v", a)
+	}
+	for _, want := range []string{"new_trial", "paid_user", "удалена из панели"} {
+		if !strings.Contains(a.text, want) {
+			t.Errorf("в алерте нет %q:\n%s", want, a.text)
+		}
+	}
+	if rec := h.store.history[hwidX][2]; rec.Username != "new_trial" {
+		t.Errorf("удалённый аккаунт остаётся в истории HWID: %+v", rec)
+	}
+	if !strings.Contains(h.logs.String(), "Аккаунт с общим HWID удалён из панели") {
+		t.Errorf("удаление попадает в лог:\n%s", h.logs.String())
+	}
+
+	h.poll(5 * time.Minute)
+	if len(h.panel.deleted) != 1 || len(h.notifier.sent) != 1 {
+		t.Errorf("повторного удаления и алерта нет: %v %d", h.panel.deleted, len(h.notifier.sent))
+	}
+}
+
+func TestPoll_RemoveNeedsSquadFilter(t *testing.T) {
+	h := removeHarness()
+	h.poll(5 * time.Minute)
+	if len(h.panel.deleted) != 0 {
+		t.Errorf("без фильтра сквадов никто не удаляется: %v", h.panel.deleted)
+	}
+	if len(h.notifier.sent) != 1 || h.notifier.sent[0].buttons != telegram.SharedButtonsManual {
+		t.Errorf("приходит обычный алерт: %+v", h.notifier.sent)
+	}
+}
+
+func TestPoll_RemoveSkippedWhenUserLeftSquad(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.users.cached[2] = &api.CachedUser{UserID: 2, Username: "new_trial", TelegramID: 200, Squads: []string{"Trial"}, SquadUUIDs: []string{trialSquad}}
+	h.panel.users[2].ActiveInternalSquads = []api.InternalSquad{{UUID: paidSquad, Name: "Cluster1"}}
+	h.poll(5 * time.Minute)
+
+	if len(h.panel.deleted) != 0 {
+		t.Errorf("аккаунт, уже перешедший в платный сквад, не удаляется: %v", h.panel.deleted)
+	}
+	if len(h.notifier.sent) != 1 || h.notifier.sent[0].buttons != telegram.SharedButtonsManual || strings.Contains(h.notifier.sent[0].text, "Подписка") {
+		t.Errorf("алерт без действия и с кнопками: %+v", h.notifier.sent)
+	}
+}
+
+func TestPoll_RemoveFailureKeepsButtons(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.panel.deleteErr = errors.New("panel down")
+	h.poll(5 * time.Minute)
+
+	if len(h.notifier.sent) != 1 {
+		t.Fatalf("алерт уходит и при сбое удаления: %+v", h.notifier.sent)
+	}
+	a := h.notifier.sent[0]
+	if a.buttons != telegram.SharedButtonsManual || !strings.Contains(a.text, "не удалось удалить") {
+		t.Errorf("алерт сообщает о сбое и оставляет кнопки: %+v", a)
+	}
+}
+
+func TestPoll_RemoveNotFoundButUserAliveIsFailure(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.panel.deleteErr = &api.StatusError{Method: http.MethodDelete, Path: "/api/users/2", Code: http.StatusNotFound}
+	h.poll(5 * time.Minute)
+	if len(h.notifier.sent) != 1 {
+		t.Fatalf("ожидался один алерт: %+v", h.notifier.sent)
+	}
+	a := h.notifier.sent[0]
+	if a.buttons != telegram.SharedButtonsManual || !strings.Contains(a.text, "не удалось удалить") {
+		t.Errorf("404 на DELETE при живом пользователе — сбой удаления с кнопками: %+v", a)
+	}
+	if len(h.store.forgotten) != 0 {
+		t.Errorf("кэш живого пользователя не сбрасывается: %v", h.store.forgotten)
+	}
+}
+
+func TestPoll_RemoveNotFoundAndUserGoneCountsAsRemoved(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.panel.deleteErr = &api.StatusError{Method: http.MethodDelete, Path: "/api/users/2", Code: http.StatusNotFound}
+	h.panel.deleteHook = func() { h.panel.removeUser(2) }
+	h.poll(5 * time.Minute)
+	if len(h.notifier.sent) != 1 || h.notifier.sent[0].buttons != telegram.SharedButtonsNone {
+		t.Errorf("404 на DELETE и пользователя в панели нет — подписка удалена: %+v", h.notifier.sent)
+	}
+}
+
+func TestPoll_RemoveSkippedForUnknownTelegram(t *testing.T) {
+	h := newHarness(trialSquad)
+	h.setAction(config.SharedHWIDActionRemove)
+	h.panel.addUser(1, "old_trial", 200, trialSquad)
+	h.panel.addDevice(hwidX, 1, testNow.Add(-48*time.Hour))
+	h.seeded()
+	h.panel.removeUser(1)
+	h.panel.addUser(2, "new_trial", 200, trialSquad)
+	h.panel.addDevice(hwidX, 2, testNow.Add(2*time.Minute))
+	h.poll(5 * time.Minute)
+
+	if len(h.panel.deleted) != 0 {
+		t.Errorf("совпадение только по заполненной истории без Telegram ID — не удаляем: %v", h.panel.deleted)
+	}
+	if len(h.notifier.sent) != 1 || h.notifier.sent[0].buttons != telegram.SharedButtonsManual || !strings.Contains(h.notifier.sent[0].text, "Telegram ID совпавших аккаунтов неизвестен") {
+		t.Errorf("алерт с кнопками и пояснением: %+v", h.notifier.sent)
+	}
+}
+
+func TestPoll_RemoveTrustsFullHistoryRecord(t *testing.T) {
+	h := newHarness(trialSquad)
+	h.setAction(config.SharedHWIDActionRemove)
+	h.seeded()
+	h.panel.addUser(1, "old_trial", 100, trialSquad)
+	h.panel.addDevice(hwidX, 1, testNow.Add(time.Minute))
+	h.poll(5 * time.Minute)
+	h.panel.removeUser(1)
+	h.panel.addUser(2, "new_trial", 200, trialSquad)
+	h.panel.addDevice(hwidX, 2, testNow.Add(7*time.Minute))
+	h.poll(5 * time.Minute)
+
+	if len(h.panel.deleted) != 1 || h.panel.deleted[0] != 2 {
+		t.Errorf("запись истории с данными аккаунта (другой Telegram ID) — удаление: %v\n%s", h.panel.deleted, h.logs.String())
+	}
+	if len(h.store.forgotten) != 1 || h.store.forgotten[0] != 2 {
+		t.Errorf("после удаления кэш пользователя сбрасывается: %v", h.store.forgotten)
+	}
+}
+
+func TestPoll_RemoveSendFailureResendsAlert(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.notifier.err = errors.New("telegram down")
+	h.poll(5 * time.Minute)
+	if len(h.panel.deleted) != 1 {
+		t.Fatalf("подписка удаляется до отправки алерта: %v", h.panel.deleted)
+	}
+	if h.store.unmarked != 0 {
+		t.Errorf("после удаления отметки пары не снимаются: %d", h.store.unmarked)
+	}
+	if _, ok := h.store.history[hwidX][2]; !ok {
+		t.Errorf("устройство записывается в историю, хотя алерт не ушёл: %+v", h.store.history[hwidX])
+	}
+
+	h.poll(5 * time.Minute)
+	if len(h.notifier.sent) != 0 {
+		t.Fatalf("Telegram ещё недоступен: %+v", h.notifier.sent)
+	}
+	h.notifier.err = nil
+	h.poll(5 * time.Minute)
+	if len(h.panel.deleted) != 1 || len(h.notifier.sent) != 1 {
+		t.Fatalf("алерт об удалении отправляется повторно, удаление не повторяется: %v %+v", h.panel.deleted, h.notifier.sent)
+	}
+	a := h.notifier.sent[0]
+	if a.userID != 2 || a.buttons != telegram.SharedButtonsNone || !strings.Contains(a.text, "удалена из панели") {
+		t.Errorf("повторно уходит тот же алерт без кнопок: %+v", a)
+	}
+	h.poll(5 * time.Minute)
+	if len(h.notifier.sent) != 1 {
+		t.Errorf("после успешной отправки повторов нет: %d", len(h.notifier.sent))
+	}
+}
+
+func TestPoll_RemoveResendGivesUpAfterDay(t *testing.T) {
+	h := removeHarness(trialSquad)
+	h.notifier.err = errors.New("telegram down")
+	h.poll(5 * time.Minute)
+	h.poll(25 * time.Hour)
+	h.notifier.err = nil
+	h.poll(5 * time.Minute)
+	for _, a := range h.notifier.sent {
+		if a.userID == 2 {
+			t.Errorf("через сутки повторы прекращаются: %+v", a)
+		}
+	}
+	if !strings.Contains(h.logs.String(), "повторы прекращены") {
+		t.Errorf("отказ от повторов попадает в лог:\n%s", h.logs.String())
 	}
 }

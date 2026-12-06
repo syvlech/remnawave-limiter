@@ -1081,3 +1081,20 @@ func TestCache_TrafficCut(t *testing.T) {
 		t.Errorf("после удаления записи нет: %+v", cut)
 	}
 }
+
+func TestCache_ForgetUser(t *testing.T) {
+	c := setupTestCache(t)
+	ctx := context.Background()
+	if err := c.SetUser(ctx, 77, &api.CachedUser{UserID: 77, Username: "trial"}, time.Minute); err != nil {
+		t.Fatalf("SetUser: %v", err)
+	}
+	if err := c.ForgetUser(ctx, 77); err != nil {
+		t.Fatalf("ForgetUser: %v", err)
+	}
+	if got, err := c.GetUser(ctx, 77); err != nil || got != nil {
+		t.Errorf("после ForgetUser пользователя в кэше нет: %+v %v", got, err)
+	}
+	if err := c.ForgetUser(ctx, 78); err != nil {
+		t.Errorf("сброс отсутствующей записи — не ошибка: %v", err)
+	}
+}

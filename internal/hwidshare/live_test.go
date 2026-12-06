@@ -5,6 +5,7 @@ package hwidshare
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"sort"
@@ -38,6 +39,14 @@ func (p *countingPanel) FindHWIDDevices(ctx context.Context, hwid string, size i
 func (p *countingPanel) GetUserByID(ctx context.Context, id int64) (*api.UserData, error) {
 	p.users++
 	return p.Panel.GetUserByID(ctx, id)
+}
+
+func (p *countingPanel) SetTrafficLimit(context.Context, int64, int64, bool) error {
+	return errors.New("read-only")
+}
+
+func (p *countingPanel) DeleteUser(context.Context, int64) error {
+	return errors.New("read-only")
 }
 
 type liveUsers struct{ panel Panel }

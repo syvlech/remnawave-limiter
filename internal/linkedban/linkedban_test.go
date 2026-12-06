@@ -23,6 +23,12 @@ type memoryStore struct {
 	timers       map[int64]time.Duration
 	linkedTimers map[int64]time.Duration
 	timerErr     error
+	whitelist    map[int64]bool
+	whitelistErr error
+}
+
+func (s *memoryStore) IsWhitelisted(_ context.Context, id int64) (bool, error) {
+	return s.whitelist[id], s.whitelistErr
 }
 
 func (s *memoryStore) NextLinkedBanID(context.Context) (int64, error) {
@@ -421,7 +427,7 @@ func TestManualBanReplacesTemporaryTimerForAlreadyDisabledSubscription(t *testin
 			ctx := context.Background()
 			service, panel, state := setup(t, "")
 			cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_pro"}}
-			const userID = 5 // This subscription has no matching peers.
+			const userID = 5
 			if result, err := service.Disable(ctx, userID, cfg, time.Minute, true); err != nil || !result.Applied {
 				t.Fatalf("initial ban: %+v, %v", result, err)
 			}
@@ -449,4 +455,39 @@ func TestManualTimerFailureLeavesAlreadyDisabledSubscriptionDisabled(t *testing.
 	}
 	panel.checkStatus(t, "DISABLED", 4)
 	panel.checkStatus(t, "ACTIVE", 1)
+}
+
+func TestWhitelistedLinkedSubscriptionIsNotBanned(t *testing.T) {
+	ctx := context.Background()
+	service, panel, state := setup(t, "")
+	state.whitelist = map[int64]bool{2: true}
+	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
+
+	preview, err := service.RelatedUsernames(ctx, 1, cfg)
+	if err != nil || !slices.Equal(preview, []string{"tg_12345678_pro"}) {
+		t.Fatalf("в списке связанных %v, ошибка: %v", preview, err)
+	}
+	result, err := service.Disable(ctx, 1, cfg, time.Minute, true)
+	if err != nil || !result.Applied || result.Partial {
+		t.Fatalf("бан: %+v, ошибка: %v", result, err)
+	}
+	panel.checkStatus(t, "DISABLED", 1, 3)
+	panel.checkStatus(t, "ACTIVE", 2)
+	if _, tracked := state.anchors[2]; tracked {
+		t.Fatalf("пользователь из белого списка попал в группу: %v", state.anchors)
+	}
+}
+
+func TestWhitelistCheckFailureLeavesLinkedSubscriptionsActive(t *testing.T) {
+	ctx := context.Background()
+	service, panel, state := setup(t, "")
+	state.whitelistErr = errors.New("redis down")
+	cfg := &config.Config{LinkedSubscriptionSuffixes: []string{"_addsub", "_pro"}}
+
+	result, err := service.Disable(ctx, 1, cfg, time.Minute, true)
+	if err == nil || !result.Applied || !result.Partial {
+		t.Fatalf("бан: %+v, ошибка: %v", result, err)
+	}
+	panel.checkStatus(t, "DISABLED", 1)
+	panel.checkStatus(t, "ACTIVE", 2, 3)
 }

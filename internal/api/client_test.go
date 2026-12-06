@@ -237,6 +237,23 @@ func TestClient_DisableUser(t *testing.T) {
 	}
 }
 
+func TestClient_DeleteUser(t *testing.T) {
+	var method, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "test-token")
+	if err := client.DeleteUser(context.Background(), 42); err != nil {
+		t.Fatalf("DeleteUser вернул ошибку: %v", err)
+	}
+	if method != http.MethodDelete || path != "/api/users/42" {
+		t.Errorf("ожидался DELETE /api/users/42, получено %s %s", method, path)
+	}
+}
+
 func TestClient_EnableUser(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/users/42/actions/enable" {

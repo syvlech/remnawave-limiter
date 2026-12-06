@@ -181,7 +181,7 @@ func TestManualBanAlertsShowLinkedSubscriptions(t *testing.T) {
 	if err := b.SendManualAlert(ctx, body, 99, 30, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SendSharedHWIDAlert(ctx, body, 99, 30, 0, true); err != nil {
+	if err := b.SendSharedHWIDAlert(ctx, body, 99, 30, 0, SharedButtonsTrafficRestore); err != nil {
 		t.Fatal(err)
 	}
 	calls := fake.find("sendRichMessage")
@@ -196,6 +196,24 @@ func TestManualBanAlertsShowLinkedSubscriptions(t *testing.T) {
 			}
 		}
 		assertBalancedHTML(t, html)
+	}
+}
+
+func TestSharedHWIDAlertWithoutButtons(t *testing.T) {
+	b, fake := newTestBot(t, -100500, 7)
+	b.SetLinkedSubscriptionsLookup(func(context.Context, int64) ([]string, error) {
+		t.Error("для удалённой подписки связанные подписки не ищутся")
+		return nil, nil
+	})
+	if err := b.SendSharedHWIDAlert(context.Background(), "<h3>alert</h3>", 99, 30, 60, SharedButtonsNone); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.find("sendRichMessage")
+	if len(calls) != 1 {
+		t.Fatalf("ожидался один алерт, получено %d", len(calls))
+	}
+	if html := richHTML(t, calls[0].fields); strings.Contains(html, "tg-button") || strings.Contains(html, ":99") {
+		t.Errorf("после удаления подписки кнопок нет: %s", html)
 	}
 }
 

@@ -1,0 +1,1 @@
+[Remnawave Limiter](https://github.com/syvlech/remnawave-limiter) · [Releases](https://github.com/syvlech/remnawave-limiter/releases) · [Issues](https://github.com/syvlech/remnawave-limiter/issues) · [GNU GPL v3.0](https://github.com/syvlech/remnawave-limiter/blob/master/LICENSE)

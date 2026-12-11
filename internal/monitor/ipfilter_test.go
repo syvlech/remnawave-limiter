@@ -36,6 +36,10 @@ func TestIPFilterMatch(t *testing.T) {
 		{"2001:db8::1", true},
 		{"2001:dead::1", false},
 		{"not-an-ip", false},
+		{"[2001:db8::1]", true},
+		{"[2001:db8::1]:443", true},
+		{"[3fff::1]", false},
+		{"203.0.113.5:8080", true},
 	}
 	for _, tc := range cases {
 		if got := f.Match(tc.ip); got != tc.want {

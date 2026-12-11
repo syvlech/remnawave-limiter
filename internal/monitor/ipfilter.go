@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/ipaddr"
 )
 
 type ipFilter struct {
@@ -28,7 +29,7 @@ func newIPFilter(entries []string) (*ipFilter, error) {
 			f.nets = append(f.nets, network)
 			continue
 		}
-		ip := net.ParseIP(entry)
+		ip := ipaddr.Parse(entry)
 		if ip == nil {
 			return nil, fmt.Errorf(i18n.T("error.monitor.ip"), entry)
 		}
@@ -38,7 +39,7 @@ func newIPFilter(entries []string) (*ipFilter, error) {
 }
 
 func (f *ipFilter) Match(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
+	ip := ipaddr.Parse(ipStr)
 	if ip == nil {
 		return false
 	}

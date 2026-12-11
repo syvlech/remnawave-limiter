@@ -140,3 +140,28 @@ func TestCollectEvidence_NoSource(t *testing.T) {
 		t.Error("без клиента панели признаков быть не должно")
 	}
 }
+
+func TestBuildFetchEvidence_AddressWithPortOrBrackets(t *testing.T) {
+	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	records := []api.SubscriptionRequest{
+		{RequestAt: base, RequestIP: "[2001:db8::1]:443"},
+		{RequestAt: base.Add(-time.Hour), RequestIP: "2001:db8::1"},
+		{RequestAt: base.Add(-2 * time.Hour), RequestIP: "192.0.2.4:80"},
+	}
+	active := []api.ActiveIP{{IP: "2001:db8::1"}}
+	resolver := mapResolver{
+		"2001:db8::1": {Number: 64496, Org: "Example Net A"},
+		"192.0.2.4":   {Number: 64497, Org: "Example Net B"},
+	}
+	ev := buildFetchEvidence(records, active, resolver)
+	if len(ev.Rows) != 2 {
+		t.Fatalf("rows = %d, want 2: %+v", len(ev.Rows), ev.Rows)
+	}
+	v6, v4 := ev.Rows[0], ev.Rows[1]
+	if v6.IP != "2001:db8::1" || v6.Count != 2 || v6.Org != "Example Net A" || !v6.Online {
+		t.Errorf("IPv6 row: %+v", v6)
+	}
+	if v4.IP != "192.0.2.4" || v4.Org != "Example Net B" || v4.Online {
+		t.Errorf("IPv4 row: %+v", v4)
+	}
+}

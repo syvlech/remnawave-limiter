@@ -67,6 +67,22 @@ func TestCheckUser_Decision(t *testing.T) {
 			ips:   []string{"10.0.0.1", "10.0.0.1", "10.0.0.2", "10.0.0.2", "10.0.0.1"},
 		},
 		{
+			name:  "one IPv6 address in bracketed, port and bare forms counts once",
+			limit: 1,
+			ips:   []string{"[2001:db8:a:b::1]", "2001:db8:a:b::1", "[2001:db8:a:b::1]:443"},
+		},
+		{
+			name:       "IPv6 privacy addresses of one /64 without a provider are one device",
+			cfg:        func(c *config.Config) { c.ASNGrouping = true },
+			limit:      1,
+			ips:        []string{"[2001:db8:a:b:1::1]", "[2001:db8:a:b:2::1]", "192.0.2.91", "192.0.2.92"},
+			wantAlert:  true,
+			wantMode:   "asn",
+			wantGroups: 3,
+			wantASN:    3,
+			wantLimit:  1,
+		},
+		{
 			name:       "без группировки считается каждый IP",
 			limit:      2,
 			ips:        sameSubnet,

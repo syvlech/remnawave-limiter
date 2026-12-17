@@ -1083,8 +1083,6 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 	}
 }
 
-// dedupeIPs folds addresses to a canonical form ("[addr]", "addr:port" and "addr" are one
-// address) and keeps the entry with the latest LastSeen for each.
 func dedupeIPs(activeIPs []api.ActiveIP) []api.ActiveIP {
 	uniqueMap := make(map[string]api.ActiveIP, len(activeIPs))
 	for _, ip := range activeIPs {
@@ -1101,8 +1099,6 @@ func dedupeIPs(activeIPs []api.ActiveIP) []api.ActiveIP {
 	return uniqueIPs
 }
 
-// countASNGroups counts devices by provider. An address without a known provider: IPv6 is
-// grouped by its /64 (privacy addresses rotate inside one subnet), IPv4 by the address itself.
 func countASNGroups(ips []api.ActiveIP) int {
 	seen := make(map[string]struct{}, len(ips))
 	for _, ip := range ips {

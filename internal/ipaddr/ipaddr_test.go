@@ -22,7 +22,7 @@ func TestNormalize(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Normalize(tc.in); got != tc.want {
-				t.Errorf("Normalize(%q) = %q, want %q", tc.in, got, tc.want)
+				t.Errorf("Normalize(%q) = %q, ожидалось %q", tc.in, got, tc.want)
 			}
 		})
 	}
@@ -31,12 +31,12 @@ func TestNormalize(t *testing.T) {
 func TestParse(t *testing.T) {
 	for _, in := range []string{"[2001:db8::1]", "[2001:db8::1]:80", "2001:db8::1", "192.0.2.4", "192.0.2.4:80"} {
 		if Parse(in) == nil {
-			t.Errorf("Parse(%q) = nil", in)
+			t.Errorf("Parse(%q) = nil, адрес должен разбираться", in)
 		}
 	}
 	for _, in := range []string{"", "x", "[x]", "192.0.2"} {
 		if Parse(in) != nil {
-			t.Errorf("Parse(%q) != nil", in)
+			t.Errorf("Parse(%q) != nil, строка не должна разбираться", in)
 		}
 	}
 }
@@ -49,6 +49,6 @@ func TestV6Prefix64(t *testing.T) {
 		t.Errorf("Prefix64: %q %q %q", Prefix64(a), Prefix64(b), Prefix64(c))
 	}
 	if Prefix64(Parse("192.0.2.4")) != "" {
-		t.Error("Prefix64 of v4 must be empty")
+		t.Error("Prefix64 для IPv4 должен быть пустым")
 	}
 }

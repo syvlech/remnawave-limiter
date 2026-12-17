@@ -29,7 +29,7 @@ func newIPFilter(entries []string) (*ipFilter, error) {
 			f.nets = append(f.nets, network)
 			continue
 		}
-		ip := ipaddr.Parse(entry)
+		ip := net.ParseIP(entry)
 		if ip == nil {
 			return nil, fmt.Errorf(i18n.T("error.monitor.ip"), entry)
 		}

@@ -67,12 +67,12 @@ func TestCheckUser_Decision(t *testing.T) {
 			ips:   []string{"10.0.0.1", "10.0.0.1", "10.0.0.2", "10.0.0.2", "10.0.0.1"},
 		},
 		{
-			name:  "one IPv6 address in bracketed, port and bare forms counts once",
+			name:  "один IPv6-адрес в скобках, с портом и без считается один раз",
 			limit: 1,
 			ips:   []string{"[2001:db8:a:b::1]", "2001:db8:a:b::1", "[2001:db8:a:b::1]:443"},
 		},
 		{
-			name:       "IPv6 privacy addresses of one /64 without a provider are one device",
+			name:       "IPv6-адреса одной /64 без провайдера — одно устройство",
 			cfg:        func(c *config.Config) { c.ASNGrouping = true },
 			limit:      1,
 			ips:        []string{"[2001:db8:a:b:1::1]", "[2001:db8:a:b:2::1]", "192.0.2.91", "192.0.2.92"},

@@ -155,13 +155,13 @@ func TestBuildFetchEvidence_AddressWithPortOrBrackets(t *testing.T) {
 	}
 	ev := buildFetchEvidence(records, active, resolver)
 	if len(ev.Rows) != 2 {
-		t.Fatalf("rows = %d, want 2: %+v", len(ev.Rows), ev.Rows)
+		t.Fatalf("строк %d, ожидалось 2: %+v", len(ev.Rows), ev.Rows)
 	}
 	v6, v4 := ev.Rows[0], ev.Rows[1]
 	if v6.IP != "2001:db8::1" || v6.Count != 2 || v6.Org != "Example Net A" || !v6.Online {
-		t.Errorf("IPv6 row: %+v", v6)
+		t.Errorf("строка IPv6: %+v", v6)
 	}
 	if v4.IP != "192.0.2.4" || v4.Org != "Example Net B" || v4.Online {
-		t.Errorf("IPv4 row: %+v", v4)
+		t.Errorf("строка IPv4: %+v", v4)
 	}
 }

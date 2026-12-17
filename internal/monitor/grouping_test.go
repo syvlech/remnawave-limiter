@@ -16,11 +16,11 @@ func TestDedupeIPs_SameAddressInSeveralForms(t *testing.T) {
 		{IP: "198.51.100.80", LastSeen: now},
 	})
 	if len(got) != 2 {
-		t.Fatalf("len = %d, want 2: %+v", len(got), got)
+		t.Fatalf("адресов %d, ожидалось 2: %+v", len(got), got)
 	}
 	for _, ip := range got {
 		if ip.IP != "2001:db8:a:b::1" && ip.IP != "198.51.100.80" {
-			t.Errorf("non-canonical address %q", ip.IP)
+			t.Errorf("адрес не приведён к канонической форме: %q", ip.IP)
 		}
 	}
 }
@@ -35,7 +35,7 @@ func TestCountASNGroups_PrivacyAddressesOfOneProvider(t *testing.T) {
 		ips = append(ips, api.ActiveIP{IP: "2001:db8:a:b:" + s + "::1", ASN: asnA})
 	}
 	if got := countASNGroups(ips); got != 2 {
-		t.Errorf("groups = %d, want 2", got)
+		t.Errorf("групп %d, ожидалось 2", got)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestCountASNGroups_ProviderUnknown(t *testing.T) {
 				ips = append(ips, api.ActiveIP{IP: s})
 			}
 			if got := countASNGroups(ips); got != tc.want {
-				t.Errorf("groups = %d, want %d", got, tc.want)
+				t.Errorf("групп %d, ожидалось %d", got, tc.want)
 			}
 		})
 	}

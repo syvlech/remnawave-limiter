@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/remnawave/limiter/internal/config"
 	"github.com/remnawave/limiter/internal/geoip"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/ipaddr"
 	"github.com/remnawave/limiter/internal/linkedban"
 	"github.com/remnawave/limiter/internal/telegram"
 	"github.com/remnawave/limiter/internal/webhook"
@@ -483,21 +485,10 @@ func (m *Monitor) checkUser(ctx context.Context, userID int64, activeIPs []api.A
 		return
 	}
 
-	uniqueMap := make(map[string]api.ActiveIP, len(activeIPs))
-	for _, ip := range activeIPs {
-		existing, ok := uniqueMap[ip.IP]
-		if !ok || ip.LastSeen.After(existing.LastSeen) {
-			uniqueMap[ip.IP] = ip
-		}
-	}
+	uniqueIPs := dedupeIPs(activeIPs)
 
-	if len(uniqueMap) <= limit {
+	if len(uniqueIPs) <= limit {
 		return
-	}
-
-	uniqueIPs := make([]api.ActiveIP, 0, len(uniqueMap))
-	for _, ip := range uniqueMap {
-		uniqueIPs = append(uniqueIPs, ip)
 	}
 
 	for i := range uniqueIPs {
@@ -512,16 +503,7 @@ func (m *Monitor) checkUser(ctx context.Context, userID int64, activeIPs []api.A
 	asnGroups := 0
 	switch {
 	case cfg.ASNGrouping:
-		seenASN := make(map[uint32]struct{})
-		unknown := 0
-		for _, ip := range uniqueIPs {
-			if ip.ASN == 0 {
-				unknown++
-				continue
-			}
-			seenASN[ip.ASN] = struct{}{}
-		}
-		asnGroups = len(seenASN) + unknown
+		asnGroups = countASNGroups(uniqueIPs)
 		deviceCount = asnGroups
 	case cfg.SubnetGrouping:
 		seen := make(map[string]struct{})
@@ -1099,4 +1081,40 @@ func (m *Monitor) restoreUser(ctx context.Context, member string, lease cache.Re
 	if err := m.bot.SendMessage(ctx, notice); err != nil {
 		m.logger.WithError(err).Error(i18n.T("log.restore_notice_failed"))
 	}
+}
+
+// dedupeIPs folds addresses to a canonical form ("[addr]", "addr:port" and "addr" are one
+// address) and keeps the entry with the latest LastSeen for each.
+func dedupeIPs(activeIPs []api.ActiveIP) []api.ActiveIP {
+	uniqueMap := make(map[string]api.ActiveIP, len(activeIPs))
+	for _, ip := range activeIPs {
+		ip.IP = ipaddr.Normalize(ip.IP)
+		existing, ok := uniqueMap[ip.IP]
+		if !ok || ip.LastSeen.After(existing.LastSeen) {
+			uniqueMap[ip.IP] = ip
+		}
+	}
+	uniqueIPs := make([]api.ActiveIP, 0, len(uniqueMap))
+	for _, ip := range uniqueMap {
+		uniqueIPs = append(uniqueIPs, ip)
+	}
+	return uniqueIPs
+}
+
+// countASNGroups counts devices by provider. An address without a known provider: IPv6 is
+// grouped by its /64 (privacy addresses rotate inside one subnet), IPv4 by the address itself.
+func countASNGroups(ips []api.ActiveIP) int {
+	seen := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		if ip.ASN != 0 {
+			seen["as"+strconv.FormatUint(uint64(ip.ASN), 10)] = struct{}{}
+			continue
+		}
+		if p := ipaddr.Prefix64(ipaddr.Parse(ip.IP)); p != "" {
+			seen[p] = struct{}{}
+			continue
+		}
+		seen[ip.IP] = struct{}{}
+	}
+	return len(seen)
 }

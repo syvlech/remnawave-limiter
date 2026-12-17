@@ -12,6 +12,7 @@ import (
 	"github.com/remnawave/limiter/internal/api"
 	"github.com/remnawave/limiter/internal/geoip"
 	"github.com/remnawave/limiter/internal/i18n"
+	"github.com/remnawave/limiter/internal/ipaddr"
 	"github.com/remnawave/limiter/internal/telegram"
 )
 
@@ -100,7 +101,7 @@ func buildFetchEvidence(records []api.SubscriptionRequest, active []api.ActiveIP
 				newest = rec.RequestAt
 			}
 		}
-		ip := strings.TrimSpace(rec.RequestIP)
+		ip := ipaddr.Normalize(strings.TrimSpace(rec.RequestIP))
 		g, ok := groups[ip]
 		if !ok {
 			g = &group{row: telegram.FetchRow{IP: ip}, apps: map[string]int{}}

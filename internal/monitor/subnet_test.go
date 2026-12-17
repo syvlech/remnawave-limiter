@@ -15,6 +15,8 @@ func TestSubnetPrefix(t *testing.T) {
 		{"v4_32_exact", "1.2.3.4", 32, "1.2.3.4/32"},
 		{"v6_returned_as_is", "2001:db8:abcd:1234::1", 24, "2001:db8:abcd:1234::1"},
 		{"v6_loopback_as_is", "::1", 24, "::1"},
+		{"v4_with_port", "198.51.100.168:443", 24, "198.51.100.0/24"},
+		{"v6_bracketed_as_is", "[2001:db8:abcd:1234::1]", 24, "2001:db8:abcd:1234::1"},
 		{"invalid", "not-an-ip", 24, "not-an-ip"},
 	}
 	for _, tc := range cases {

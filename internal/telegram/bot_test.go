@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -494,6 +495,99 @@ func TestStartPolling_DeliversUpdatesAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("polling не остановился после отмены контекста")
+	}
+}
+
+func TestStartPolling_StopCancelsRunningAction(t *testing.T) {
+	var mu sync.Mutex
+	served := false
+	answered := make(chan struct{}, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+			mu.Lock()
+			first := !served
+			served = true
+			mu.Unlock()
+			if first {
+				_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":10,"callback_query":{"id":"c","from":{"id":42,"is_bot":false,"first_name":"A"},"chat_instance":"i","data":"enable:5","message":{"message_id":3,"date":1,"chat":{"id":100,"type":"private"},"text":"t"}}}]}`))
+				return
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(200 * time.Millisecond):
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
+			select {
+			case answered <- struct{}{}:
+			default:
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		}
+	}))
+	defer srv.Close()
+
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	b, err := newBot(testToken, 100, 0, []int64{42}, "", logger, tgbot.WithServerURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	running := make(chan struct{}, 1)
+	observed := make(chan error, 1)
+	var finished atomic.Bool
+	b.SetActionHandler(func(ctx context.Context, _ Action) (int64, error) {
+		running <- struct{}{}
+		select {
+		case <-ctx.Done():
+			observed <- ctx.Err()
+		case <-time.After(5 * time.Second):
+			observed <- nil
+		}
+		finished.Store(true)
+		return 0, ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		b.StartPolling(ctx)
+		close(done)
+	}()
+
+	select {
+	case <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("обновление не дошло до обработчика")
+	}
+
+	cancel()
+	select {
+	case err := <-observed:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("контекст выполняющегося действия должен отмениться при остановке, получено %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("действие не увидело остановку polling")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("polling не остановился после отмены контекста")
+	}
+	if !finished.Load() {
+		t.Error("StartPolling вернулся раньше, чем завершилось действие")
+	}
+	select {
+	case <-answered:
+	default:
+		t.Error("нажатие должно получить ответ даже при остановке")
 	}
 }
 

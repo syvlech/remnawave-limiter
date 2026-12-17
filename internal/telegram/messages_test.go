@@ -551,3 +551,34 @@ func TestTruncateASNOrg_MultibyteSafe(t *testing.T) {
 		}
 	}
 }
+
+func TestAlerts_TelegramIDRow(t *testing.T) {
+	want := row("✈️ Telegram ID", "<code>123456789</code>")
+	withID := &api.CachedUser{UserID: 1, Username: "u", TelegramID: 123456789}
+	withoutID := &api.CachedUser{UserID: 2, Username: "v"}
+	format := map[string]func(*api.CachedUser) string{
+		"manual": func(u *api.CachedUser) string {
+			return FormatManualAlert(u, nil, 1, 1, time.UTC, 0, false, 0, false, nil)
+		},
+		"auto": func(u *api.CachedUser) string {
+			return FormatAutoAlert(u, nil, 1, 10, 1, time.UTC, 0, false, 0, false, nil)
+		},
+		"soft": func(u *api.CachedUser) string {
+			return FormatSoftAlert(u, nil, 1, 3, time.UTC, 0, false, 0, false, nil)
+		},
+		"traffic": func(u *api.CachedUser) string {
+			return FormatTrafficAlert(TrafficAlert{User: u, At: time.Now(), Violations: -1}, time.UTC)
+		},
+		"shared_hwid": func(u *api.CachedUser) string {
+			return FormatSharedHWIDAlert(SharedHWIDAlert{User: u, HWID: "abc", At: time.Now()}, time.UTC)
+		},
+	}
+	for name, f := range format {
+		if out := f(withID); !strings.Contains(out, want) {
+			t.Errorf("%s: нет строки Telegram ID:\n%s", name, out)
+		}
+		if out := f(withoutID); strings.Contains(out, "Telegram ID") {
+			t.Errorf("%s: без Telegram ID строки быть не должно:\n%s", name, out)
+		}
+	}
+}

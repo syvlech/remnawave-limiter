@@ -203,6 +203,9 @@ func rankMark(i int) string {
 
 func writeUserRows(b *strings.Builder, user *api.CachedUser) {
 	b.WriteString(tableRow(i18n.T("alert.user"), "<code>"+escapeHTML(user.Username)+"</code>"))
+	if user.TelegramID > 0 {
+		b.WriteString(tableRow(i18n.T("alert.telegram_id"), "<code>"+strconv.FormatInt(user.TelegramID, 10)+"</code>"))
+	}
 	if user.SubscriptionURL != "" {
 		b.WriteString(tableRow(i18n.T("alert.profile"),
 			"<a href=\""+escapeHTML(user.SubscriptionURL)+"\">"+escapeHTML(i18n.T("alert.open"))+"</a>"))

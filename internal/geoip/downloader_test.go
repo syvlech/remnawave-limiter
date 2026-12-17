@@ -504,6 +504,80 @@ func TestNeedsDownload(t *testing.T) {
 	}
 }
 
+func TestDefaultValidate_RejectsUnsupportedMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testDB)
+	}{
+		{"неизвестная версия формата", func(d *testDB) { d.formatMajor = 3 }},
+		{"нулевая версия формата", func(d *testDB) { d.formatMajor = 0 }},
+		{"недопустимая версия IP", func(d *testDB) { d.ipVersion = 5 }},
+		{"недопустимый размер записи", func(d *testDB) { d.recordSize = 16 }},
+		{"нулевой размер записи", func(d *testDB) { d.recordSize = 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "asn.mmdb")
+			db := validTestDB(64500, "Test Net")
+			tc.mutate(&db)
+			db.write(t, path)
+
+			if err := DefaultValidate(path); err == nil {
+				t.Error("DefaultValidate должен отклонить базу с недопустимыми метаданными")
+			}
+			if need, reason := NeedsDownload(path); !need || reason == nil {
+				t.Errorf("NeedsDownload = %v, %v; такая база должна требовать загрузки", need, reason)
+			}
+			if _, err := NewDBResolver(path); err == nil {
+				t.Error("NewDBResolver не должен открывать базу с недопустимыми метаданными")
+			}
+		})
+	}
+
+	path := filepath.Join(t.TempDir(), "asn.mmdb")
+	validTestDB(64500, "Test Net").write(t, path)
+	if err := DefaultValidate(path); err != nil {
+		t.Errorf("исправная база должна проходить проверку: %v", err)
+	}
+}
+
+func TestDownload_KeepsWorkingDatabaseWhenNewOneHasUnsupportedMetadata(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "GeoLite2-ASN.mmdb")
+	writeTestMMDB(t, dst, 64500, "Working Net")
+
+	source := filepath.Join(dir, "source.mmdb")
+	broken := validTestDB(64999, "Broken Net")
+	broken.recordSize = 16
+	broken.write(t, source)
+	payload, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := archiveServer(t, buildFakeArchive(t, payload, true))
+
+	d := testDownloader(ts)
+	d.Validate = DefaultValidate
+	if err := d.Download(context.Background(), dst); err == nil {
+		t.Fatal("Download должен вернуть ошибку для базы с недопустимыми метаданными")
+	}
+
+	db, err := NewDBResolver(dst)
+	if err != nil {
+		t.Fatalf("рабочая база должна остаться на месте: %v", err)
+	}
+	defer db.Close()
+	if info, ok := db.Lookup("203.0.113.7"); !ok || info.Number != 64500 {
+		t.Errorf("Lookup = %+v, %v; ожидалась прежняя база", info, ok)
+	}
+	leftovers, err := filepath.Glob(filepath.Join(dir, tmpPattern))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leftovers) != 0 {
+		t.Errorf("после отклонённой загрузки остались временные файлы: %v", leftovers)
+	}
+}
+
 func TestNeedsDownload_CorruptFileIsReplacedByDownload(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.mmdb")

@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -ldflags="-s -w ${VERSION:+-X github.com/remnawave/limiter/internal/version.Version=$VERSION}" \
         -o /bin/remnawave-limiter ./cmd/limiter/
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata wget
 

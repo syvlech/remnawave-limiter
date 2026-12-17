@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestNopResolver_AlwaysReturnsMiss(t *testing.T) {
@@ -77,12 +78,26 @@ func mmdbMap(pairs ...[]byte) []byte {
 	return out
 }
 
-func writeTestMMDB(t *testing.T, path string, asn uint32, org string) {
-	t.Helper()
-	writeTestMMDBWithIPVersion(t, path, asn, org, 4)
+type testDB struct {
+	record      []byte
+	formatMajor uint64
+	ipVersion   uint64
+	recordSize  uint64
+	buildEpoch  uint64
 }
 
-func writeTestMMDBWithIPVersion(t *testing.T, path string, asn uint32, org string, ipVersion uint64) {
+func asnRecord(asn uint32, org string) []byte {
+	return mmdbMap(
+		mmdbString("autonomous_system_number"), mmdbUint(6, uint64(asn)),
+		mmdbString("autonomous_system_organization"), mmdbString(org),
+	)
+}
+
+func validTestDB(asn uint32, org string) testDB {
+	return testDB{record: asnRecord(asn, org), formatMajor: 2, ipVersion: 4, recordSize: 24, buildEpoch: 1}
+}
+
+func (d testDB) write(t *testing.T, path string) {
 	t.Helper()
 	const nodeCount = 1
 	ptr := nodeCount + 16
@@ -91,26 +106,35 @@ func writeTestMMDBWithIPVersion(t *testing.T, path string, asn uint32, org strin
 	var db []byte
 	db = append(db, tree...)
 	db = append(db, make([]byte, 16)...)
-	db = append(db, mmdbMap(
-		mmdbString("autonomous_system_number"), mmdbUint(6, uint64(asn)),
-		mmdbString("autonomous_system_organization"), mmdbString(org),
-	)...)
+	db = append(db, d.record...)
 	db = append(db, "\xAB\xCD\xEFMaxMind.com"...)
 	db = append(db, mmdbMap(
-		mmdbString("binary_format_major_version"), mmdbUint(5, 2),
+		mmdbString("binary_format_major_version"), mmdbUint(5, d.formatMajor),
 		mmdbString("binary_format_minor_version"), mmdbUint(5, 0),
-		mmdbString("build_epoch"), mmdbUint(9, 1),
+		mmdbString("build_epoch"), mmdbUint(9, d.buildEpoch),
 		mmdbString("database_type"), mmdbString("Test-ASN"),
 		mmdbString("description"), mmdbMap(),
-		mmdbString("ip_version"), mmdbUint(5, ipVersion),
+		mmdbString("ip_version"), mmdbUint(5, d.ipVersion),
 		mmdbString("languages"), []byte{0, 11 - 7},
 		mmdbString("node_count"), mmdbUint(6, nodeCount),
-		mmdbString("record_size"), mmdbUint(5, 24),
+		mmdbString("record_size"), mmdbUint(5, d.recordSize),
 	)...)
 
 	if err := os.WriteFile(path, db, 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeTestMMDB(t *testing.T, path string, asn uint32, org string) {
+	t.Helper()
+	validTestDB(asn, org).write(t, path)
+}
+
+func writeTestMMDBWithIPVersion(t *testing.T, path string, asn uint32, org string, ipVersion uint64) {
+	t.Helper()
+	db := validTestDB(asn, org)
+	db.ipVersion = ipVersion
+	db.write(t, path)
 }
 
 func TestDBResolver_LookupAndReload(t *testing.T) {
@@ -232,5 +256,107 @@ func TestDBResolver_ReloadDuringLookups(t *testing.T) {
 
 	if n := misses.Load(); n != 0 {
 		t.Errorf("%d поисков вернули пустой или повреждённый результат во время Reload", n)
+	}
+}
+
+func TestDBResolver_BuildTime_ReadsDatabaseMetadata(t *testing.T) {
+	built := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "asn.mmdb")
+	db := validTestDB(64500, "Test Net")
+	db.buildEpoch = uint64(built.Unix())
+	db.write(t, path)
+
+	d, err := NewDBResolver(path)
+	if err != nil {
+		t.Fatalf("NewDBResolver: %v", err)
+	}
+	defer d.Close()
+
+	if got := d.BuildTime(); !got.Equal(built) {
+		t.Errorf("BuildTime = %v, ожидалась дата сборки базы %v", got, built)
+	}
+
+	newer := built.Add(48 * time.Hour)
+	db.buildEpoch = uint64(newer.Unix())
+	reloaded := filepath.Join(t.TempDir(), "asn-new.mmdb")
+	db.write(t, reloaded)
+	if err := d.Reload(reloaded); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if got := d.BuildTime(); !got.Equal(newer) {
+		t.Errorf("BuildTime после Reload = %v, ожидалась %v", got, newer)
+	}
+}
+
+func TestDBResolver_Lookup_UnusableRecordIsMiss(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		record []byte
+	}{
+		{"номер AS записан строкой", mmdbMap(
+			mmdbString("autonomous_system_number"), mmdbString("AS64500"),
+			mmdbString("autonomous_system_organization"), mmdbString("Test Net"),
+		)},
+		{"организация записана числом", mmdbMap(
+			mmdbString("autonomous_system_number"), mmdbUint(6, 64500),
+			mmdbString("autonomous_system_organization"), mmdbUint(6, 7),
+		)},
+		{"номер AS равен нулю", asnRecord(0, "Test Net")},
+		{"номера AS нет", mmdbMap(
+			mmdbString("autonomous_system_organization"), mmdbString("Test Net"),
+		)},
+		{"пустая запись", mmdbMap()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "asn.mmdb")
+			db := validTestDB(0, "")
+			db.record = tc.record
+			db.write(t, path)
+
+			d, err := NewDBResolver(path)
+			if err != nil {
+				t.Fatalf("NewDBResolver: %v", err)
+			}
+			defer d.Close()
+
+			if info, ok := d.Lookup("203.0.113.7"); ok || info != (ASNInfo{}) {
+				t.Errorf("Lookup = %+v, %v; непригодная запись должна считаться промахом", info, ok)
+			}
+		})
+	}
+}
+
+func TestDBResolver_Lookup_UnknownRecordFieldsAreIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asn.mmdb")
+	db := validTestDB(0, "")
+	db.record = mmdbMap(
+		mmdbString("network"), mmdbString("203.0.113.0/24"),
+		mmdbString("autonomous_system_number"), mmdbUint(6, 64500),
+		mmdbString("extra"), mmdbMap(mmdbString("nested"), mmdbUint(6, 1)),
+		mmdbString("autonomous_system_organization"), mmdbString("Test Net"),
+	)
+	db.write(t, path)
+
+	d, err := NewDBResolver(path)
+	if err != nil {
+		t.Fatalf("NewDBResolver: %v", err)
+	}
+	defer d.Close()
+
+	if info, ok := d.Lookup("203.0.113.7"); !ok || info.Number != 64500 || info.Org != "Test Net" {
+		t.Errorf("Lookup = %+v, %v; лишние поля записи не должны мешать чтению", info, ok)
+	}
+}
+
+func TestDBResolver_NilReceiverIsSafe(t *testing.T) {
+	var d *DBResolver
+	if _, ok := d.Lookup("203.0.113.7"); ok {
+		t.Error("Lookup без базы не должен находить записи")
+	}
+	if err := d.Reload("/nonexistent/path/foo.mmdb"); err == nil {
+		t.Error("Reload без базы должен вернуть ошибку")
+	}
+	if err := d.Close(); err != nil {
+		t.Errorf("Close без базы: %v", err)
 	}
 }
